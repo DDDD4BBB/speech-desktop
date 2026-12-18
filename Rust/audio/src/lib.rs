@@ -3,7 +3,7 @@
 mod browser;
 mod chunks;
 mod cookie_settings;
-pub use cookie_settings::select_youtube_cookies;
+pub use cookie_settings::{clear_youtube_cookies, select_youtube_cookies, youtube_cookie_path};
 mod file;
 mod microphone;
 mod resample;

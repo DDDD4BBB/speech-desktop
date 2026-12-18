@@ -112,9 +112,18 @@ impl Report {
     }
 
     pub fn save(&mut self, path: &Path) -> Result<Value> {
-        if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            fs::create_dir_all(dir)?;
-        }
+        let text_output = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"));
+        ensure!(
+            !text_output || self.embeddings.is_empty(),
+            "The selected model produces audio features instead of text"
+        );
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(dir)?;
         self.metadata["processing_seconds"] = json!(self.started.elapsed().as_secs_f64());
         self.metadata["seconds"] = json!(self.seconds());
         if !self.segments.is_empty() {
@@ -130,8 +139,17 @@ impl Report {
             self.metadata["shape"] = json!([self.embeddings.len(), self.frames]);
             npy(&path.with_extension("npy"), &self.embeddings)?;
         }
-        fs::write(path, serde_json::to_vec_pretty(&self.metadata)?)
-            .with_context(|| path.display().to_string())?;
+        if text_output {
+            let mut file =
+                tempfile::NamedTempFile::new_in(dir).with_context(|| path.display().to_string())?;
+            file.write_all(self.transcript.e2e.as_bytes())
+                .with_context(|| path.display().to_string())?;
+            file.persist_noclobber(path)
+                .with_context(|| path.display().to_string())?;
+        } else {
+            fs::write(path, serde_json::to_vec_pretty(&self.metadata)?)
+                .with_context(|| path.display().to_string())?;
+        }
         Ok(self.metadata.take())
     }
 }

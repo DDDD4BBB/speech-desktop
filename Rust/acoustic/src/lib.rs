@@ -136,6 +136,7 @@ pub fn batch<R: Runtime>(device: &str, m: &Model, c: u32) -> Result<Box<dyn Batc
         rt,
         profiles: profiles::<R>(&m.path, c)?,
         cached: None,
+        preloaded: Vec::new(),
         mel: Mel::new(),
     }))
 }
@@ -145,23 +146,46 @@ struct Offline<R: Runtime> {
     rt: R,
     profiles: Vec<(usize, PathBuf)>,
     cached: Option<(usize, R::Graph)>,
+    preloaded: Vec<R::Graph>,
     mel: Mel,
 }
 impl<R: Runtime> Batch for Offline<R> {
+    fn preload(&mut self) -> Result<()> {
+        ensure!(
+            !self.profiles.is_empty(),
+            "batch encoder profiles unavailable"
+        );
+        if self.preloaded.is_empty() {
+            let graphs = self
+                .profiles
+                .iter()
+                .map(|(_, path)| self.rt.graph(path))
+                .collect::<Result<_>>()?;
+            self.preloaded = graphs;
+            self.cached = None;
+        }
+        Ok(())
+    }
+
     fn segment(&mut self, pcm: &[f32]) -> Result<Segment> {
         ensure!(pcm.len() >= WINDOW, "minimum segment is 20 ms");
         let count = (pcm.len() - WINDOW) / HOP + 1;
-        let (width, path) = self
+        let (index, (width, path)) = self
             .profiles
             .iter()
-            .find(|(n, _)| *n >= count)
+            .enumerate()
+            .find(|(_, (n, _))| *n >= count)
             .with_context(|| {
                 format!("No batch graph for {count} frames; export a 2999-frame profile")
             })?;
-        if self.cached.as_ref().map(|p| p.0) != Some(*width) {
-            self.cached = Some((*width, self.rt.graph(path)?));
-        }
-        let enc = &mut self.cached.as_mut().context("missing compiled encoder")?.1;
+        let enc = if let Some(graph) = self.preloaded.get_mut(index) {
+            graph
+        } else {
+            if self.cached.as_ref().map(|p| p.0) != Some(*width) {
+                self.cached = Some((*width, self.rt.graph(path)?));
+            }
+            &mut self.cached.as_mut().context("missing compiled encoder")?.1
+        };
         // Include windows that straddle the zero-padded PCM tail in a static profile.
         let mut padded = pcm.to_vec();
         padded.resize((pcm.len() + WINDOW).min((*width - 1) * HOP + WINDOW), 0.0);
@@ -213,6 +237,13 @@ struct Live<G: Graph> {
     width: usize,
 }
 impl<G: Graph> Live<G> {
+    fn finalize(&mut self) -> Result<Transcript> {
+        if self.pcm.len() >= WINDOW {
+            self.block()?;
+        }
+        transcript(&self.heads)
+    }
+
     fn block(&mut self) -> Result<()> {
         let (features, count) = self.mel.features(&self.pcm, self.width, 0.0);
         if count == 0 {
@@ -245,9 +276,17 @@ impl<G: Graph> Stream for Live<G> {
         transcript(&self.heads)
     }
     fn finish(mut self: Box<Self>) -> Result<Transcript> {
-        if self.pcm.len() >= WINDOW {
-            self.block()?;
+        self.finalize()
+    }
+
+    fn finish_and_reset(&mut self) -> Result<Transcript> {
+        let text = self.finalize()?;
+        self.pcm.clear();
+        self.front.zero(2)?;
+        self.step.zero(2)?;
+        for head in &mut self.heads {
+            head.reset()?;
         }
-        transcript(&self.heads)
+        Ok(text)
     }
 }

@@ -17,8 +17,30 @@ fn setting() -> Result<PathBuf> {
 /// # Errors
 /// Возвращает ошибку доступа к файлу или записи настройки.
 pub fn select_youtube_cookies(path: &Path) -> Result<()> {
-    fs::File::open(path).context("Не удалось открыть выбранный файл")?;
-    save_path(&setting()?, path)
+    let path = std::path::absolute(path).context("Не удалось определить путь к файлу cookies")?;
+    read_youtube_cookies(&path)?;
+    save_path(&setting()?, &path).context("Не удалось сохранить путь к cookies")
+}
+
+pub(crate) fn read_youtube_cookies(path: &Path) -> Result<String> {
+    let text = fs::read_to_string(path).context("Не удалось прочитать файл cookies YouTube")?;
+    anyhow::ensure!(
+        text.lines()
+            .any(|line| crate::video::parse_youtube_cookie(line).is_some()),
+        "Нужен файл cookies YouTube в формате Netscape (.txt)"
+    );
+    Ok(text)
+}
+
+/// Удаляет путь, сохранённый в настройках приложения.
+///
+/// # Errors
+/// Возвращает ошибку, если настройки недоступны для записи.
+pub fn clear_youtube_cookies() -> Result<()> {
+    match fs::remove_file(setting()?) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result.context("Не удалось убрать путь к cookies"),
+    }
 }
 
 fn save_path(setting: &Path, path: &Path) -> Result<()> {
@@ -43,7 +65,11 @@ fn saved_path(setting: &Path) -> Result<Option<PathBuf>> {
     }
 }
 
-pub(crate) fn youtube_cookie_path() -> Result<Option<PathBuf>> {
+/// Возвращает сохранённый путь или путь из `SPEECH_YOUTUBE_COOKIES`.
+///
+/// # Errors
+/// Возвращает ошибку чтения сохранённой настройки.
+pub fn youtube_cookie_path() -> Result<Option<PathBuf>> {
     let env = std::env::var_os("SPEECH_YOUTUBE_COOKIES").map(PathBuf::from);
     match setting() {
         Ok(path) => Ok(saved_path(&path)?.or(env)),

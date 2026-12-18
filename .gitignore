@@ -3,19 +3,28 @@
 /.scanner-work/
 /.venv/
 /pyenv/
+/.idea/
+/.vscode/
 /Rust/AGENTS.md
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.DS_Store
+Thumbs.db
 .env
 .env.*
 !.env.example
+cookies.txt
+*-cookies.txt
 
 # Downloaded checkpoints, exported graphs and runtime packages
 /Python/models/
 /Python/ir/
 /Rust/backends/*/models/
 /Rust/backends/*/runtime/
+/target/
 /Rust/target/
 /build.7z
 
@@ -26,3 +35,4 @@ __pycache__/
 /original-model-signature.txt
 /quantized_info.csv
 *.log
+*.tmp

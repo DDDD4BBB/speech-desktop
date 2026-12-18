@@ -1,7 +1,13 @@
 import { Palette, ScrollView, ProgressIndicator, Button, CheckBox, ComboBox, LineEdit } from "std-widgets.slint";
 
+export struct LocalizedMessage {
+    english: string,
+    russian: string,
+}
+
 component TranscriptPane inherits VerticalLayout {
     in property <string> heading;
+    in property <string> copy-label;
     in property <string> value;
     vertical-stretch: 1;
     spacing: 6px;
@@ -14,7 +20,7 @@ component TranscriptPane inherits VerticalLayout {
             horizontal-stretch: 1;
         }
         Button {
-            accessible-label: "Копировать " + root.heading;
+            accessible-label: root.copy-label + " " + root.heading;
             width: 36px;
             icon: @image-url("copy.png");
             icon-size: 16px;
@@ -30,26 +36,21 @@ component TranscriptPane inherits VerticalLayout {
     Rectangle {
         min-height: 64px;
         vertical-stretch: 1;
-        Rectangle {
-            x: 0;
-            width: parent.width;
-            background: Palette.control-background;
-            border-width: 1px;
-            border-color: Palette.border;
-            border-radius: 8px;
-        }
+        background: Palette.control-background;
+        border-width: 1px;
+        border-color: Palette.border;
+        border-radius: 8px;
         scroll := ScrollView {
-            y: 2px;
-            height: parent.height - 4px;
-            width: parent.width + 18px;
+            x: 12px;
+            y: 10px;
+            width: parent.width - 24px;
+            height: parent.height - 20px;
             horizontal-scrollbar-policy: always-off;
             vertical-scrollbar-policy: as-needed;
             content-width: self.visible-width;
-            content-height: max(self.visible-height, editor.preferred-height + 20px);
+            content-height: max(self.visible-height, editor.preferred-height);
             editor := TextInput {
-                x: 12px;
-                y: 10px;
-                width: root.width - 24px;
+                width: scroll.visible-width;
                 height: self.preferred-height;
                 single-line: false;
                 read-only: true;
@@ -66,6 +67,11 @@ component TranscriptPane inherits VerticalLayout {
 
 export component MainWindow inherits Window {
     title: "Speech Desktop";
+    in-out property <bool> russian;
+    callback language-changed();
+    pure function label(english: string, russian-text: string) -> string {
+        return root.russian ? russian-text : english;
+    }
     preferred-width: 780px;
     preferred-height: 750px;
     min-width: 590px;
@@ -76,6 +82,14 @@ export component MainWindow inherits Window {
     in property <[string]> contexts;
     in property <bool> supports-stream;
     in property <bool> running;
+    in property <bool> model-loaded;
+    in property <bool> model-busy;
+    private property <bool> busy: root.running || root.model-busy;
+    in-out property <int> unload-timeout-index: 2;
+    callback unload-timeout-changed(int);
+    callback load-model();
+    callback unload-model();
+    callback model-selection-changed();
     in property <bool> downloading;
     in property <float> download-fraction;
     in property <string> status;
@@ -90,24 +104,44 @@ export component MainWindow inherits Window {
     in-out property <bool> streaming;
     in-out property <bool> microphone;
     in-out property <string> input-path;
-    in-out property <string> output-path: "transcript.json";
+    in property <[string]> pending-files;
+    in property <string> active-source;
+    in property <LocalizedMessage> queue-error;
+    out property <string> last-queue-error: root.label(root.queue-error.english, root.queue-error.russian);
+    in property <bool> supports-file-picker;
+    in property <bool> picking-files;
+    in property <string> output-folder;
+    in-out property <string> output-folder-input;
+    in property <LocalizedMessage> folder-message;
+    out property <string> output-folder-status: root.label(root.folder-message.english, root.folder-message.russian);
+    in property <bool> picking-folder;
+    callback apply-output-folder();
+    callback pick-output-folder();
     out property <string> backend-name: engine.current-value;
     in property <[string]> devices;
     in-out property <int> device-index;
     callback change-backend();
     in-out property <int> mic-index;
-    pure callback valid-paths(string, string, bool) -> bool;
+    pure callback valid-input(string) -> bool;
     callback refresh-options();
     in property <bool> supports-system-audio;
     in-out property <bool> system-audio;
     out property <bool> input-focused: source-input.has-focus;
     public function paste-input() { source-input.paste(); }
-    callback start();
+    callback start-job(bool);
+    callback job-finished();
+    callback enqueue-input();
+    callback pick-files();
+    callback edit-queue(int, int);
     callback stop();
 
     icon: @image-url("speech.png");
     background: Palette.background;
-    private property <bool> settings: false;
+    out property <bool> settings: false;
+    in-out property <string> cookie-path;
+    in property <string> cookie-status;
+    callback apply-cookies(string);
+    callback clear-cookies();
 
     HorizontalLayout {
         x: 22px;
@@ -117,60 +151,121 @@ export component MainWindow inherits Window {
         spacing: 12px;
         visible: root.settings;
         Text {
-            text: "Настройки";
+            text: root.label("Settings", "Настройки");
             font-size: 23px;
             font-weight: 600;
             vertical-alignment: center;
             horizontal-stretch: 1;
         }
         Button {
-            text: "Готово";
+            text: root.label("Done", "Готово");
             primary: root.settings;
             clicked => { root.settings = !root.settings; }
         }
     }
-    VerticalLayout {
+    settings_scroll := ScrollView {
         x: 22px;
         y: 78px;
         width: root.width - 44px;
         height: root.height - 100px;
         visible: root.settings;
-        spacing: 10px;
-        Text { text: "Тема"; font-weight: 600; }
-        theme := ComboBox {
-            model: ["Системная", "Светлая", "Тёмная"];
-            selected(_) => {
-                Palette.color-scheme = self.current-index == 0 ? ColorScheme.unknown :
-                    self.current-index == 1 ? ColorScheme.light : ColorScheme.dark;
-                root.theme-changed(self.current-index);
+        horizontal-scrollbar-policy: always-off;
+        vertical-scrollbar-policy: as-needed;
+        content-width: self.visible-width;
+        content-height: max(self.visible-height, settings_form.preferred-height);
+        settings_form := VerticalLayout {
+            width: settings_scroll.visible-width;
+            height: self.preferred-height;
+            spacing: 10px;
+            Text { text: root.label("Language", "Язык"); font-weight: 600; }
+            ComboBox {
+                model: ["English", "Русский"];
+                current-index: root.russian ? 1 : 0;
+                enabled: !root.busy;
+                selected(_) => { root.russian = self.current-index == 1; root.language-changed(); }
             }
+            Text { text: root.label("Theme", "Тема"); font-weight: 600; }
+            theme := ComboBox {
+                model: [root.label("System", "Системная"), root.label("Light", "Светлая"), root.label("Dark", "Тёмная")];
+                selected(_) => {
+                    Palette.color-scheme = self.current-index == 0 ? ColorScheme.unknown :
+                        self.current-index == 1 ? ColorScheme.light : ColorScheme.dark;
+                    root.theme-changed(self.current-index);
+                }
+            }
+            Text { text: root.label("Backend", "Бэкенд"); font-weight: 600; }
+            engine := ComboBox {
+                enabled: !root.busy;
+                model: ["OpenVINO", "Vulkan", "ROCm", "CUDA"];
+                selected(_) => { root.model-selection-changed(); root.change-backend(); }
+            }
+            Text { text: root.label("Model", "Модель"); font-weight: 600; }
+            ComboBox {
+                enabled: !root.busy;
+                model: root.models;
+                current-index <=> root.model-index;
+                selected(_) => { root.model-selection-changed(); root.refresh-options(); }
+            }
+            Text { text: root.label("Device", "Устройство"); font-weight: 600; }
+            ComboBox {
+                enabled: !root.busy;
+                model: root.devices;
+                current-index <=> root.device-index;
+                selected(_) => { root.model-selection-changed(); }
+            }
+            Text { text: root.label("Unload model when idle", "Выгружать модель после простоя"); font-weight: 600; }
+            ComboBox {
+                model: [root.label("Never", "Никогда"), root.label("After 1 minute", "Через 1 минуту"), root.label("After 5 minutes", "Через 5 минут"), root.label("After 15 minutes", "Через 15 минут"), root.label("After 30 minutes", "Через 30 минут")];
+                current-index <=> root.unload-timeout-index;
+                selected(_) => { root.unload-timeout-changed(self.current-index); }
+            }
+            Text { text: root.label("Results folder", "Папка результатов"); font-weight: 600; }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    enabled: !root.running && !root.picking-folder;
+                    text <=> root.output-folder-input;
+                    placeholder-text: root.label("Folder path", "Путь к папке");
+                    accepted => { root.apply-output-folder(); }
+                }
+                if root.output-folder-input != root.output-folder: Button {
+                    text: root.label("Save", "Сохранить");
+                    enabled: !root.running && !root.picking-folder;
+                    clicked => { root.apply-output-folder(); }
+                }
+                if root.supports-file-picker: Button {
+                    text: root.label("Browse…", "Обзор…");
+                    enabled: !root.running && !root.picking-folder;
+                    clicked => { root.pick-output-folder(); }
+                }
+            }
+            if !root.output-folder-status.is-empty: Text {
+                text: root.output-folder-status;
+                wrap: word-wrap;
+            }
+            Text { text: root.label("YouTube cookies", "Файлы cookie YouTube"); font-weight: 600; }
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    enabled: !root.running;
+                    text <=> root.cookie-path;
+                    placeholder-text: root.label("Drop cookies.txt here or enter its path", "Перетащите cookies.txt сюда или введите путь");
+                    accepted => { root.apply-cookies(self.text); }
+                }
+                Button {
+                    text: root.label("Connect", "Подключить");
+                    enabled: !root.running && !root.cookie-path.is-empty;
+                    clicked => { root.apply-cookies(root.cookie-path); }
+                }
+                Button {
+                    text: root.label("Remove", "Убрать");
+                    enabled: !root.running;
+                    clicked => { root.clear-cookies(); }
+                }
+            }
+            if !root.cookie-status.is-empty: Text { text: root.cookie-status; wrap: word-wrap; }
+            if !root.status.is-empty: Text { text: root.status; wrap: word-wrap; }
         }
-        Text { text: "Бэкенд"; font-weight: 600; }
-        engine := ComboBox {
-            enabled: !root.running;
-            model: ["OpenVINO", "Vulkan", "ROCm", "CUDA"];
-            selected(_) => { root.change-backend(); }
-        }
-        Text { text: "Модель"; font-weight: 600; }
-        ComboBox {
-            enabled: !root.running;
-            model: root.models;
-            current-index <=> root.model-index;
-            selected(_) => { root.refresh-options(); }
-        }
-        Text { text: "Устройство"; font-weight: 600; }
-        ComboBox {
-            enabled: !root.running;
-            model: root.devices;
-            current-index <=> root.device-index;
-        }
-        Text { text: "Файл результата"; font-weight: 600; }
-        LineEdit { enabled: !root.running; text <=> root.output-path; placeholder-text: "Путь к файлу .json"; }
-        if !root.output-path.to-lowercase().ends-with(".json"): Text {
-            text: "Укажите файл с расширением .json";
-        }
-        Text { text: root.status; wrap: word-wrap; }
-        Rectangle { vertical-stretch: 1; }
     }
     VerticalLayout {
         x: 22px;
@@ -191,25 +286,37 @@ export component MainWindow inherits Window {
                     padding: 3px;
                     spacing: 2px;
                     Button {
-                        text: "Пакетный";
+                        text: root.label("Batch", "Пакетный");
                         primary: !root.streaming;
-                        enabled: !root.running;
-                        clicked => { root.streaming = false; root.refresh-options(); }
+                        enabled: !root.busy;
+                        clicked => {
+                            if root.streaming {
+                                root.model-selection-changed();
+                                root.streaming = false;
+                                root.refresh-options();
+                            }
+                        }
                     }
                     Button {
-                        text: "Потоковый";
+                        text: root.label("Streaming", "Потоковый");
                         primary: root.streaming;
-                        enabled: !root.running && root.supports-stream;
-                        clicked => { root.streaming = true; root.refresh-options(); }
+                        enabled: !root.busy && root.supports-stream;
+                        clicked => {
+                            if !root.streaming {
+                                root.model-selection-changed();
+                                root.streaming = true;
+                                root.refresh-options();
+                            }
+                        }
                     }
                 }
             }
-            Text { text: "Контекст"; vertical-alignment: center; }
+            Text { text: root.label("Context", "Контекст"); vertical-alignment: center; }
             ComboBox {
-                enabled: !root.running;
+                enabled: !root.busy;
                 model: root.contexts;
                 current-index <=> root.context-index;
-                selected(_) => { root.context-selected(self.current-index); }
+                selected(_) => { root.model-selection-changed(); root.context-selected(self.current-index); }
             }
             Rectangle {
                 width: 40px;
@@ -217,7 +324,7 @@ export component MainWindow inherits Window {
                 Button {
                     width: 100%;
                     height: 100%;
-                    accessible-label: "Настройки";
+                    accessible-label: root.label("Settings", "Настройки");
                     clicked => { root.settings = true; }
                 }
                 Image {
@@ -230,20 +337,41 @@ export component MainWindow inherits Window {
                 }
             }
         }
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: root.model-busy ? root.label("Preparing model…", "Подготовка модели…") :
+                    root.model-loaded ? root.label("Model loaded", "Модель в памяти") :
+                    root.running ? root.label("Model in use for this task", "Модель для текущего задания") : root.label("Model not loaded", "Модель не загружена");
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: root.label("Load model", "Загрузить модель");
+                enabled: !root.busy && !root.model-loaded && root.device-index >= 0
+                    && root.model-index >= 0 && root.context-index >= 0;
+                clicked => { root.load-model(); }
+            }
+            Button {
+                text: root.label("Unload model", "Выгрузить модель");
+                enabled: !root.busy && root.model-loaded;
+                clicked => { root.unload-model(); }
+            }
+        }
         if root.streaming: HorizontalLayout {
             spacing: 20px;
             alignment: LayoutAlignment.start;
             CheckBox {
-                text: "Микрофон"; checked <=> root.microphone;
+                text: root.label("Microphone", "Микрофон"); checked <=> root.microphone;
                 enabled: !root.running && !root.system-audio;
             }
             if root.supports-system-audio: CheckBox {
-                text: "Звук компьютера"; checked <=> root.system-audio;
+                text: root.label("System audio", "Звук компьютера"); checked <=> root.system-audio;
                 enabled: !root.running && !root.microphone;
             }
         }
         if !root.microphone && !root.system-audio: Text {
-            text: "Аудиофайл или ссылка на видео"; font-weight: 600;
+            text: root.label("Audio file or video link", "Аудиофайл или ссылка на видео"); font-weight: 600;
         }
         HorizontalLayout {
             spacing: 10px;
@@ -262,27 +390,91 @@ export component MainWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     visible: !root.microphone && !root.system-audio;
-                    enabled: !root.running;
                     text <=> root.input-path;
-                    placeholder-text: "Вставьте ссылку или перетащите файл";
+                    placeholder-text: root.label("Paste a link or drop a file", "Вставьте ссылку или перетащите файл");
+                    accepted => { root.enqueue-input(); }
                 }
                 if root.system-audio: Text {
-                    text: "Устройство воспроизведения по умолчанию";
+                    text: root.label("Default playback device", "Устройство воспроизведения по умолчанию");
                     vertical-alignment: center;
                 }
             }
+            if !root.microphone && !root.system-audio: Button {
+                text: root.label("Queue", "В очередь");
+                enabled: root.valid-input(root.input-path);
+                clicked => { root.enqueue-input(); }
+            }
+            if root.supports-file-picker: Button {
+                text: root.label("Add files…", "Добавить файлы…");
+                enabled: !root.picking-files;
+                clicked => { root.pick-files(); }
+            }
             if !root.running: Button {
-                text: "Начать";
+                text: root.label("Start", "Начать");
                 min-width: 108px;
                 primary: true;
-                enabled: root.device-index >= 0 && root.model-index >= 0 && root.context-index >= 0
-                    && root.valid-paths(root.input-path, root.output-path, root.microphone || root.system-audio);
-                clicked => { root.start(); }
+                enabled: !root.busy && root.device-index >= 0 && root.model-index >= 0 && root.context-index >= 0
+                    && !root.picking-folder && (root.microphone || root.system-audio
+                        || root.pending-files.length > 0 || root.valid-input(root.input-path));
+                clicked => { root.start-job(false); }
             }
             if root.running: Button {
-                text: root.streaming ? "Завершить и сохранить" : "Отменить";
+                text: root.streaming ? root.label("Finish and save", "Завершить и сохранить") : root.label("Cancel", "Отменить");
                 clicked => { root.stop(); }
             }
+        }
+        if !root.active-source.is-empty: Text {
+            text: root.label("Current: ", "Сейчас: ") + root.active-source;
+            overflow: elide;
+        }
+        if root.pending-files.length > 0: VerticalLayout {
+            spacing: 4px;
+            Text {
+                text: root.label("Pending files", "Ожидают обработки") + " (" + root.pending-files.length + ")";
+                font-weight: 600;
+            }
+            queue-scroll := ScrollView {
+                height: min(105px, queue-rows.preferred-height);
+                horizontal-scrollbar-policy: always-off;
+                vertical-scrollbar-policy: as-needed;
+                content-width: self.visible-width;
+                content-height: queue-rows.preferred-height;
+                queue-rows := VerticalLayout {
+                    width: queue-scroll.visible-width;
+                    height: self.preferred-height;
+                    spacing: 2px;
+                    for file[index] in root.pending-files: HorizontalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: file;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Button {
+                            text: "↑";
+                            accessible-label: root.label("Move up", "Переместить выше");
+                            enabled: index > 0;
+                            clicked => { root.edit-queue(index, -1); }
+                        }
+                        Button {
+                            text: "↓";
+                            accessible-label: root.label("Move down", "Переместить ниже");
+                            enabled: index + 1 < root.pending-files.length;
+                            clicked => { root.edit-queue(index, 1); }
+                        }
+                        Button {
+                            text: "×";
+                            accessible-label: root.label("Remove from queue", "Убрать из очереди");
+                            clicked => { root.edit-queue(index, 0); }
+                        }
+                    }
+                }
+            }
+        }
+        if !root.last-queue-error.is-empty && root.last-queue-error != root.status: Text {
+            text: root.last-queue-error;
+            overflow: elide;
         }
         if !root.status.is-empty: Text { text: root.status; wrap: word-wrap; }
         if root.downloading: HorizontalLayout {
@@ -299,7 +491,8 @@ export component MainWindow inherits Window {
                 vertical-alignment: center;
             }
         }
-        TranscriptPane { heading: "С пунктуацией"; value: root.e2e; }
-        TranscriptPane { heading: "Исходный текст"; value: root.raw; }
+        TranscriptPane { copy-label: root.label("Copy", "Копировать"); heading: root.label("With punctuation", "С пунктуацией"); value: root.e2e; }
+        TranscriptPane { copy-label: root.label("Copy", "Копировать"); heading: root.label("Raw transcript", "Исходный текст"); value: root.raw; }
     }
 }
+

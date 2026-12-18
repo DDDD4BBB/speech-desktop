@@ -280,7 +280,11 @@ impl speech_acoustic::Graph for Graph {
     }
     fn zero(&mut self, start: usize) -> Result<()> {
         for dst in &mut self.inputs[start..] {
-            dst.try_extract_tensor_mut::<f32>()?.1.fill(0.);
+            if dst.dtype().tensor_type() == Some(TensorElementType::Int64) {
+                dst.try_extract_tensor_mut::<i64>()?.1.fill(0);
+            } else {
+                dst.try_extract_tensor_mut::<f32>()?.1.fill(0.);
+            }
         }
         Ok(())
     }

@@ -482,10 +482,10 @@ impl speech_acoustic::Graph for Graph {
             .get_mut(start..)
             .context("invalid state offset")?
         {
-            let Data::Float(dst) = &mut input.data else {
-                bail!("expected float state")
-            };
-            dst.fill(0.);
+            match &mut input.data {
+                Data::Float(dst) => dst.fill(0.),
+                Data::Integer(dst) => dst.fill(0),
+            }
         }
         Ok(())
     }

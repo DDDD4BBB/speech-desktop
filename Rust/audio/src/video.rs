@@ -25,11 +25,51 @@ pub fn is_video_url(input: &str) -> bool {
 
 /// Проверяет, что адрес относится к HTTPS-ссылкам YouTube.
 pub fn is_youtube(input: &str) -> bool {
-    url::Url::parse(input.trim()).ok().is_some_and(|url| {
-        url.scheme() == "https"
-            && url.host_str().is_some_and(|host| {
-                host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be"
-            })
+    url::Url::parse(input.trim())
+        .ok()
+        .is_some_and(|url| url.scheme() == "https" && url.host_str().is_some_and(is_youtube_host))
+}
+
+fn is_youtube_host(host: &str) -> bool {
+    host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be"
+}
+
+pub(crate) struct YoutubeCookie<'a> {
+    domain: &'a str,
+    subdomains: bool,
+    path: &'a str,
+    expires: u64,
+    name: &'a str,
+    value: &'a str,
+}
+
+pub(crate) fn parse_youtube_cookie(line: &str) -> Option<YoutubeCookie<'_>> {
+    let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
+    let mut fields = line.splitn(7, '\t');
+    let domain = fields.next()?.trim_start_matches('.');
+    let subdomains = fields.next()?;
+    let path = fields.next()?;
+    let secure = fields.next()?;
+    let expires = fields.next()?.parse().ok()?;
+    let name = fields.next()?;
+    let value = fields.next()?;
+    (is_youtube_host(domain)
+        && !domain.starts_with('#')
+        && matches!(subdomains, "TRUE" | "FALSE")
+        && matches!(secure, "TRUE" | "FALSE")
+        && path.starts_with('/')
+        && !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && b != b';' && b != b'=')
+        && !value.bytes().any(|b| b.is_ascii_control() || b == b';'))
+    .then_some(YoutubeCookie {
+        domain,
+        subdomains: subdomains == "TRUE",
+        path,
+        expires,
+        name,
+        value,
     })
 }
 
@@ -44,25 +84,22 @@ fn cookie_header(file: &str, target: &str, now: u64) -> String {
     let host = url.host_str().unwrap_or_default();
     file.lines()
         .filter_map(|line| {
-            let line = line.strip_prefix("#HttpOnly_").unwrap_or(line);
-            if line.starts_with('#') {
-                return None;
-            }
-            let fields: Vec<_> = line.splitn(7, '\t').collect();
-            let [domain, subdomains, path, _, expires, name, value] = fields.as_slice() else {
-                return None;
-            };
-            let domain = domain.trim_start_matches('.');
+            let YoutubeCookie {
+                domain,
+                subdomains,
+                path,
+                expires,
+                name,
+                value,
+            } = parse_youtube_cookie(line)?;
             let scope = host == domain
-                || (*subdomains == "TRUE"
-                    && host.strip_suffix(domain).is_some_and(|p| p.ends_with('.')));
-            let path_matches = url.path() == *path
+                || (subdomains && host.strip_suffix(domain).is_some_and(|p| p.ends_with('.')));
+            let path_matches = url.path() == path
                 || url
                     .path()
                     .strip_prefix(path)
                     .is_some_and(|p| path.ends_with('/') || p.starts_with('/'));
-            let expires: u64 = expires.parse().ok()?;
-            (scope && path_matches && (expires == 0 || expires > now) && !name.is_empty())
+            (scope && path_matches && (expires == 0 || expires > now))
                 .then(|| format!("{name}={value}"))
         })
         .collect::<Vec<_>>()
@@ -128,7 +165,7 @@ impl io::Write for ProgressWriter<'_> {
 struct Network {
     sender: mpsc::Sender<Event>,
     client: UreqFetcher,
-    cookies: String,
+    cookies: Option<String>,
     stopped: Arc<AtomicBool>,
 }
 
@@ -138,12 +175,12 @@ impl Network {
             return Err(telluride::Error::Download("Загрузка остановлена".into()));
         }
         let mut req = req.clone();
-        if !self.cookies.is_empty() {
+        if let Some(file) = &self.cookies {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs();
-            let cookies = cookie_header(&self.cookies, &req.url, now);
+            let cookies = cookie_header(file, &req.url, now);
             if !cookies.is_empty() {
                 req = req.header("Cookie", &cookies);
             }
@@ -206,28 +243,35 @@ fn download(url: &str, network: &Network, dest: &Path) -> Result<()> {
             .context("В публикации нет доступной аудиодорожки")?;
         download_format(network, dest, fmt, info.http_headers)
     })();
-    retry_with_login(url, first, &network.stopped, || {
-        let _ = network
-            .sender
-            .send(Event::Progress(DownloadProgress::Login));
-        let fmt = crate::youtube_login::audio(url, network, &network.stopped)?;
-        // The browser can select a different codec. Never resume the previous .part file.
-        let fresh = dest.with_extension("browser");
-        download_format(
-            network,
-            &fresh,
-            fmt,
-            telluride::extractor::youtube::default_headers(),
-        )?;
-        std::fs::rename(fresh, dest)?;
-        Ok(())
-    })
+    retry_with_login(
+        url,
+        first,
+        &network.stopped,
+        network.cookies.is_some(),
+        || {
+            let _ = network
+                .sender
+                .send(Event::Progress(DownloadProgress::Login));
+            let fmt = crate::youtube_login::audio(url, network, &network.stopped)?;
+            // The browser can select a different codec. Never resume the previous .part file.
+            let fresh = dest.with_extension("browser");
+            download_format(
+                network,
+                &fresh,
+                fmt,
+                telluride::extractor::youtube::default_headers(),
+            )?;
+            std::fs::rename(fresh, dest)?;
+            Ok(())
+        },
+    )
 }
 
 fn retry_with_login(
     url: &str,
     first: Result<()>,
     stopped: &AtomicBool,
+    using_cookies: bool,
     retry: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let Err(error) = first else {
@@ -237,6 +281,9 @@ fn retry_with_login(
         return Err(error);
     }
     ensure!(!stopped.load(Ordering::Relaxed), "Загрузка отменена");
+    if using_cookies {
+        return Err(error.context("YouTube отклонил загрузку с cookies. Обновите файл или уберите его в настройках для входа через браузер"));
+    }
     match retry() {
         Err(e) if needs_login(url, &e.to_string()) => {
             Err(e.context("YouTube отклонил повторную загрузку аудио через браузер. Проверьте доступ к ролику в отдельном профиле"))
@@ -326,15 +373,13 @@ pub fn video_with_progress(
     }
     progress(DownloadProgress::Preparing);
     let url = url.trim().to_owned();
-    // A missing legacy export must not prevent browser sign-in.
     let cookies = if is_youtube(&url) {
-        crate::cookie_settings::youtube_cookie_path()
-            .ok()
-            .flatten()
-            .and_then(|path| std::fs::read_to_string(path).ok())
-            .unwrap_or_default()
+        crate::cookie_settings::youtube_cookie_path()?
+            .as_deref()
+            .map(crate::cookie_settings::read_youtube_cookies)
+            .transpose()?
     } else {
-        String::new()
+        None
     };
     let stopped = Arc::new(AtomicBool::new(false));
     let worker_stop = stopped.clone();
@@ -407,13 +452,17 @@ mod tests {
         };
         let stop = AtomicBool::new(false);
         let url = "https://youtu.be/jNQXAC9IVRw";
-        assert!(retry_with_login(url, denied(), &stop, || Ok(())).is_ok());
-        let err = retry_with_login(url, denied(), &stop, denied).unwrap_err();
+        assert!(retry_with_login(url, denied(), &stop, false, || Ok(())).is_ok());
+        let err = retry_with_login(url, denied(), &stop, false, denied).unwrap_err();
         assert!(err.to_string().contains("повторную загрузку"));
-        assert!(retry_with_login("https://example.org", denied(), &stop, || panic!()).is_err());
-        assert!(retry_with_login(url, Ok(()), &stop, || panic!()).is_ok());
+        let err = retry_with_login(url, denied(), &stop, true, || panic!()).unwrap_err();
+        assert!(err.to_string().contains("загрузку с cookies"));
+        assert!(
+            retry_with_login("https://example.org", denied(), &stop, false, || panic!()).is_err()
+        );
+        assert!(retry_with_login(url, Ok(()), &stop, true, || panic!()).is_ok());
         stop.store(true, Ordering::Relaxed);
-        assert!(retry_with_login(url, denied(), &stop, || panic!()).is_err());
+        assert!(retry_with_login(url, denied(), &stop, false, || panic!()).is_err());
     }
     #[test]
     fn login_only_for_youtube_access_errors() {

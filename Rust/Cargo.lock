@@ -4697,6 +4697,7 @@ name = "speech-desktop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dirs",
  "serde_json",
  "slint",
  "slint-build",
@@ -4708,6 +4709,7 @@ dependencies = [
  "speech-vulkan",
  "speech-workflow",
  "tempfile",
+ "windows-sys 0.61.2",
  "winresource",
 ]
 

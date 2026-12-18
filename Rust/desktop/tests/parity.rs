@@ -16,6 +16,47 @@ fn middle_wav() -> Result<()> {
 }
 
 #[test]
+#[ignore = "requires OpenVINO Runtime and the local RNN-T package and recording"]
+fn openvino_prepared_session_reuses_graphs_between_jobs() -> Result<()> {
+    use speech_workflow::{run, Job, PreparedSession, Source};
+
+    let device = "CPU";
+    let backend = OpenVino {
+        directory: directory(),
+        device: device.into(),
+    };
+    let model = backend
+        .models()?
+        .into_iter()
+        .find(|m| m.id == "rnnt")
+        .context("missing rnnt")?;
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/middle.wav");
+    let output = tempfile::tempdir()?;
+    let stop = AtomicBool::new(false);
+    for (streaming, context) in [(false, 0), (true, 160)] {
+        let job = || Job {
+            source: Source::File(fixture.clone()),
+            model: model.clone(),
+            context,
+            streaming,
+            output: output.path().join("prepared.json"),
+        };
+        let expected = run(&backend, device, job(), &stop, |_, _| {})?;
+        assert!(expected["raw"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty()));
+        let mut prepared = PreparedSession::load(&backend, device, &model, context, streaming)?;
+        for _ in 0..2 {
+            let actual = prepared.run(job(), &stop, |_, _| {}, |_| {})?;
+            for key in ["raw", "e2e", "seconds"] {
+                assert_eq!(actual[key], expected[key], "{key}, streaming={streaming}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 #[ignore]
 fn vulkan_middle_wav() -> Result<()> {
     let backend = speech_vulkan::Vulkan {

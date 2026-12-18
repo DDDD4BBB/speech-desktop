@@ -102,6 +102,27 @@ fn streaming_stop_flushes_and_saves_latest_hypothesis() -> Result<()> {
 }
 
 #[test]
+fn text_result_contains_only_the_punctuated_transcript_and_preserves_existing_files() -> Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let mut job = job(temp.path(), false);
+    job.output = temp.path().join("test.txt");
+    let mut report = Report::new(&job, "test");
+    report.transcript = Transcript {
+        raw: "привет мир".into(),
+        e2e: "Привет, мир!".into(),
+    };
+
+    report.save(&job.output)?;
+    assert_eq!(fs::read_to_string(&job.output)?, "Привет, мир!");
+    assert_eq!(fs::read_dir(temp.path())?.count(), 1);
+    report.transcript.e2e = "Другой текст.".into();
+    assert!(report.save(&job.output).is_err());
+    assert_eq!(fs::read_to_string(&job.output)?, "Привет, мир!");
+    Ok(())
+}
+
+#[test]
 fn cancel_during_final_batch_segment_preserves_existing_report() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let mut job = job(temp.path(), false);
