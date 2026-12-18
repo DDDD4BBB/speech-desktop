@@ -1,12 +1,25 @@
 # Зависимости и подготовка моделей
 
-После клонирования выберите бэкенд и установите его зависимости. Чтобы получить пакеты из исходных весов, [создайте Python-окружение и скачайте модели](python.md#создание-окружения-с-нуля). Веса, экспортированные графы, нативные пакеты, тестовые записи и результаты хранятся локально.
+## Установка готовой сборки Windows x64
 
-Команды ниже выполняются из корня проекта.
+1. Скачайте `speech-desktop-v0.1.2-windows-x64.zip` и распакуйте в отдельную папку. ZIP включает библиотеки Microsoft Visual C++ для приложения. [Релиз v0.1.2](https://github.com/DDDD4BBB/speech-desktop/releases/tag/v0.1.2)
+2. Скачайте все тома выбранного бэкенда из таблицы. Положите тома одной серии рядом и откройте `.7z.001` в [7-Zip](https://www.7-zip.org/). Распакуйте содержимое прямо в папку с `speech-desktop.exe`. В ней появится каталог `backends/`. При необходимости повторите для других бэкендов.
+3. Для CUDA сначала [подготовьте движки](#подготовка-cuda). Запустите `speech-desktop.exe` и выберите бэкенд, устройство и модель.
+
+| Бэкенд | Тома | Модели |
+|---|---:|---|
+| OpenVINO | 7 | CTC, RNN-T, RNN-T INT8, SSL |
+| Vulkan | 6 | CTC, RNN-T, SSL |
+| ROCm для Radeon 780M (`gfx1103`) | 11 | CTC, RNN-T, SSL |
+| CUDA | 7 | Исходные графы CTC, RNN-T, SSL для TensorRT |
+
+Установите драйвер для выбранного GPU. Для распознавания файлов и видео по ссылке нужен [FFmpeg](https://ffmpeg.org/download.html), доступный через `PATH`.
+
+После клонирования для сборки из исходников установите зависимости выбранного бэкенда. Чтобы получить пакеты из исходных весов, [создайте Python-окружение и скачайте модели](python.md#создание-окружения-с-нуля). Команды подготовки из исходников ниже выполняются из корня проекта, если не указано иначе.
 
 ## Стороннее ПО
 
-Для запуска готового приложения нужен пакет моделей в каталоге `backends/` и библиотеки выбранного бэкенда. Для распознавания файлов и видео по ссылке установите [FFmpeg](https://ffmpeg.org/download.html) и добавьте его в `PATH`. Для интерактивного входа в YouTube нужен Chrome, Edge или Chromium.
+Распакуйте готовое приложение и выбранный архив бэкенда в одну папку. В архивах Windows x64, собранных по инструкции ниже, модели и библиотеки идут вместе в каталоге `backends/`. При запуске приложение проверяет библиотеки и устройства и показывает доступные бэкенды в настройках. Для распознавания файлов и видео по ссылке установите [FFmpeg](https://ffmpeg.org/download.html) и добавьте его в `PATH`. Для интерактивного входа в YouTube нужен Chrome, Edge или Chromium.
 
 - **Сборка в Windows.** Rust и Cargo с MSVC toolchain, Visual Studio Build Tools с рабочей нагрузкой «Разработка классических приложений на C++» и Windows SDK.
 - **Сборка в Linux.** Rust и Cargo, системный компилятор и линкер (например, пакет `build-essential` в Debian/Ubuntu), `pkg-config` и заголовки ALSA (`libasound2-dev`). Для окна приложения нужна графическая сессия X11 или Wayland.
@@ -19,9 +32,9 @@
 | ROCm | Совместимый AMD GPU, драйвер, HIP Runtime и нативный MIGraphX с C API. Для Windows x64 описана сборка локального комплекта для Radeon 780M (`gfx1103`). | Python-окружение проекта, подготовленные ONNX-графы из каталога Vulkan и исходные веса той же ревизии. Для распаковки комплекта Windows нужен 7-Zip. [Подготовка ROCm](#подготовка-rocm) |
 | CUDA | Совместимый NVIDIA GPU и драйвер, CUDA Runtime, TensorRT 10.x (`nvinfer`), `speech_cuda_adapter.dll` и готовые движки TensorRT. Инструкция рассчитана на Windows x64. | CUDA Toolkit, TensorRT 10.x SDK с `nvonnxparser`, инструменты C++ из Visual Studio и экспортированные графы модели. [Подготовка CUDA](#подготовка-cuda) |
 
-### Библиотеки для запуска готовой сборки
+### Системные зависимости и ручная установка при сборке из исходников
 
-- **Windows x64.** Установите Microsoft Visual C++ Redistributable (x64). Он предоставляет `VCRUNTIME140.dll` для `speech-desktop.exe` и библиотеки MSVC, которые используют нативные бэкенды.
+- **Windows x64.** Если архив приложения собран без библиотек MSVC рядом с exe, установите Microsoft Visual C++ Redistributable (x64).
 - **Linux.** Для звука нужна ALSA (`libasound.so.2`). Для интерфейса нужны библиотеки выбранной графической сессии X11 или Wayland, XKB (`libxkbcommon.so.0`) и Fontconfig (`libfontconfig.so.1`). В Debian/Ubuntu это пакеты `libasound2` или `libasound2t64` в зависимости от версии системы, `libxkbcommon0` и `libfontconfig1`. Для Wayland используются `libwayland-client0` и `libwayland-cursor0`, для X11 — `libx11-6` и `libxcb1`.
 
 | Бэкенд | Windows | Linux |
@@ -41,6 +54,22 @@
 - **Vulkan.** Скрипт из раздела [«Подготовка Vulkan»](#подготовка-vulkan) скачивает [ONNX Runtime 1.31.1](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.31.1) и [провайдер WebGPU 0.6.0 (.nupkg)](https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.ep.webgpu/0.6.0/microsoft.ml.onnxruntime.ep.webgpu.0.6.0.nupkg). Системный загрузчик Vulkan для Linux доступен в пакете [`libvulkan1`](https://packages.debian.org/stable/libvulkan1).
 - **ROCm.** [Установка ROCm и MIGraphX на Linux](https://rocm.docs.amd.com/projects/AMDMIGraphX/en/docs-2.19.0/install/install-migraphx.html). Для Windows используйте [релиз MIGraphX-Windows](https://github.com/lc700x/MIGraphX-Windows/releases/tag/v10.1.0a20260822) и команды из раздела [«Подготовка ROCm»](#подготовка-rocm).
 - **CUDA.** [Архив версий CUDA Toolkit](https://developer.nvidia.com/cuda-toolkit-archive) и [загрузка TensorRT 10.x](https://developer.nvidia.com/tensorrt/download/10x). Выбирайте версии CUDA и TensorRT по [таблице совместимости TensorRT 10.x](https://docs.nvidia.com/deeplearning/tensorrt/10.x.x/getting-started/support-matrix.html).
+
+## Сборка архивов Windows x64
+
+После сборки исполняемых файлов и подготовки моделей создайте архивы из корня проекта. Подставьте тег выпуска. Укажите путь к 7-Zip через `--seven-zip`, если `7z` отсутствует в `PATH`.
+
+~~~powershell
+cargo build --locked --release --manifest-path Rust/Cargo.toml -p speech-desktop --bins
+python Python/tools/package_windows.py app v0.1.2 Rust/target/packages
+python Python/tools/package_windows.py openvino v0.1.2 Rust/target/packages --runtime pyenv/Lib/site-packages/openvino/libs --notice pyenv/Lib/site-packages/openvino-2026.5.0.dist-info/licenses/LICENSE
+python Python/tools/package_windows.py vulkan v0.1.2 Rust/target/packages
+python Python/tools/package_windows.py rocm v0.1.2 Rust/target/packages
+~~~
+
+Чтобы включить MSVC в архив приложения, передайте команде `app` параметр `--msvc` с путём к каталогу `x64/Microsoft.VC*.CRT` из `VC/Redist/MSVC/<версия>` вашей установки Visual Studio. [Документация Microsoft](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)
+
+Для CUDA соберите адаптер и утилиту подготовки с параметрами `-PreparationTools -BundleRuntime`. Подготовьте исходные ONNX-модели в `Rust/backends/cuda/onnx/`, затем запустите `package_windows.py cuda` с тегом, папкой вывода, распакованным [встраиваемым Python 3.12 x64](https://www.python.org/downloads/windows/) через `--python` и файлами лицензий поставщиков через `--notice`. У каждого переданного файла лицензии должно быть уникальное имя. Архивы больше 1900 МиБ разбиваются на части. Для распаковки поместите все части в одну папку и откройте файл `.7z.001`.
 
 ## Подготовка пакетов моделей
 
@@ -97,7 +126,7 @@ cargo test --locked --manifest-path Rust/Cargo.toml --test parity vulkan_middle_
 
 Скрипт подготовки проверяет SHA-256 двух архивов NuGet. В Windows запускайте его на целевом компьютере с установленным драйвером Vulkan, чтобы он скопировал системный загрузчик рядом с Dawn. При распознавании сеть и Python не требуются. Для записи профиля операторов укажите существующую папку в `SPEECH_VULKAN_PROFILE_DIR`. ONNX Runtime может выполнять отдельные операторы на CPU.
 
-Для поставки пользователю соберите исполняемый файл отдельно для каждой ОС. Положите рядом каталог `backends/`. Для бэкенда OpenVINO сделайте его библиотеки доступными загрузчику через `PATH` в Windows или `LD_LIBRARY_PATH` в Linux. При таком запуске Cargo, Python, PyTorch и исходные контрольные точки не требуются. Зафиксированные версии Rust-зависимостей находятся в `Rust/Cargo.lock`.
+Для поставки пользователю соберите исполняемый файл отдельно для каждой ОС. Положите рядом каталог `backends/`. Для Windows можно использовать [скрипт упаковки](#сборка-архивов-windows-x64). В Linux сделайте установленный OpenVINO Runtime доступным через `LD_LIBRARY_PATH`. Для запуска с подготовленными моделями Cargo, Python, PyTorch и исходные контрольные точки не требуются. Зафиксированные версии Rust-зависимостей находятся в `Rust/Cargo.lock`.
 
 В результате `seconds` означает длительность обработанного аудио. Поле `processing_seconds` измеряется монотонными часами от начала задания до сохранения отчёта и включает подготовку модели, чтение аудио и распознавание. При записи с микрофона сюда входит ожидание звука.
 
@@ -123,9 +152,16 @@ cargo test --locked --manifest-path Rust/Cargo.toml --test parity rocm_middle_wa
 
 ### Подготовка CUDA
 
-Для Windows x64 доступен пакет подготовки CUDA из GitHub Release. Для собственного набора моделей или сборки адаптера воспользуйтесь [инструкцией по сборке из исходников](../Rust/backends/cuda/README.md).
+Распакуйте приложение Windows x64 и все семь томов CUDA в одну папку. Установите совместимый драйвер NVIDIA. Откройте PowerShell в папке с `speech-desktop.exe` и соберите движки TensorRT на целевой GPU с помощью Python из комплекта. Библиотеки CUDA и TensorRT загружаются из архива, поэтому отдельная установка SDK и изменения `PATH` для CUDA не нужны.
 
-#### Установка CUDA из GitHub Release
+~~~powershell
+.\backends\cuda\python\python.exe .\Python\tools\cuda\prepare_models.py --devices
+.\backends\cuda\python\python.exe .\Python\tools\cuda\prepare_models.py --device 0 --variants ctc
+~~~
+
+В `--device 0` подставьте индекс нужной GPU из списка. Для других моделей используйте `--variants rnnt ssl` или перечислите все нужные варианты. После завершения запустите приложение и выберите CUDA, устройство и модель. При смене GPU или версии TensorRT подготовьте движки заново. Для собственного набора моделей воспользуйтесь [инструкцией по сборке из исходников](../Rust/backends/cuda/README.md).
+
+#### Установка CUDA из GitHub Release v0.1.1
 
 1. Скачайте архивы `speech-desktop-v0.1.1-windows-x64.zip` и `backend-cuda-v0.1.1-windows-x64.7z` и распакуйте их в одну папку. [GitHub Release v0.1.1](https://github.com/DDDD4BBB/speech-desktop/releases/tag/v0.1.1)
 2. Установите драйвер NVIDIA, [CUDA Toolkit 12.9](https://developer.nvidia.com/cuda-toolkit-archive), [Microsoft Visual C++ Redistributable x64](https://aka.ms/vc14/vc_redist.x64.exe) и [Python 3.12 x64](https://www.python.org/downloads/windows/). Распакуйте [TensorRT 10.13.2.6 для CUDA 12.9](https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/10.13.2/zip/TensorRT-10.13.2.6.Windows.win10.cuda-12.9.zip).

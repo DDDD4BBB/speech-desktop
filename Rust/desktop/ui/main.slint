@@ -117,6 +117,8 @@ export component MainWindow inherits Window {
     in property <bool> picking-folder;
     callback apply-output-folder();
     callback pick-output-folder();
+    in property <[string]> backends;
+    in-out property <int> backend-index;
     out property <string> backend-name: engine.current-value;
     in property <[string]> devices;
     in-out property <int> device-index;
@@ -195,8 +197,9 @@ export component MainWindow inherits Window {
             }
             Text { text: root.label("Backend", "Бэкенд"); font-weight: 600; }
             engine := ComboBox {
-                enabled: !root.busy;
-                model: ["OpenVINO", "Vulkan", "ROCm", "CUDA"];
+                enabled: !root.busy && root.backends.length > 0;
+                model: root.backends;
+                current-index <=> root.backend-index;
                 selected(_) => { root.model-selection-changed(); root.change-backend(); }
             }
             Text { text: root.label("Model", "Модель"); font-weight: 600; }
@@ -211,7 +214,10 @@ export component MainWindow inherits Window {
                 enabled: !root.busy;
                 model: root.devices;
                 current-index <=> root.device-index;
-                selected(_) => { root.model-selection-changed(); }
+                selected(_) => {
+                    root.model-selection-changed();
+                    if (root.backend-name == "CUDA") { root.change-backend(); }
+                }
             }
             Text { text: root.label("Unload model when idle", "Выгружать модель после простоя"); font-weight: 600; }
             ComboBox {

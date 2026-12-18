@@ -33,6 +33,17 @@ fn backend(name: &str, device: &str) -> Box<dyn Backend> {
     speech_desktop::backend(name, device).expect("desktop backend identifier")
 }
 
+fn backend_devices(name: &str) -> anyhow::Result<Vec<speech_api::Device>> {
+    match name {
+        "CUDA" => speech_cuda::devices(&backend_directory("cuda")),
+        "ROCm" => speech_rocm::devices(&backend_directory("rocm")),
+        "Vulkan" => {
+            speech_vulkan::named_devices(&backend_directory("vulkan"), &std::env::current_exe()?)
+        }
+        _ => speech_openvino::devices(),
+    }
+}
+
 fn label<'a>(ui: &MainWindow, english: &'a str, russian: &'a str) -> &'a str {
     if ui.get_russian() {
         russian
@@ -342,7 +353,7 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     #[cfg(windows)]
-    add_workspace_runtime();
+    speech_desktop::configure_native_runtimes();
     if let Some(first) = first {
         #[cfg(windows)]
         attach_headless_console();
@@ -383,6 +394,29 @@ fn main() -> Result<(), slint::PlatformError> {
     let pending = Arc::new(Mutex::new(VecDeque::new()));
     let models = Rc::new(std::cell::RefCell::new(Vec::new()));
     let devices = Rc::new(std::cell::RefCell::new(Vec::<speech_api::Device>::new()));
+    let mut available_backends = Vec::new();
+    let mut initial_devices = std::collections::HashMap::new();
+    for (name, id) in [
+        ("OpenVINO", "openvino"),
+        ("Vulkan", "vulkan"),
+        ("ROCm", "rocm"),
+        ("CUDA", "cuda"),
+    ] {
+        if backend_directory(id).is_dir() {
+            match backend_devices(name) {
+                Ok(list) if !list.is_empty() => {
+                    available_backends.push(name.to_owned());
+                    initial_devices.insert(name, list);
+                }
+                Ok(_) => (),
+                Err(error) => eprintln!("{name}: {error:#}"),
+            }
+        }
+    }
+    let initial_devices = std::cell::RefCell::new(initial_devices);
+    let backend_index = if available_backends.is_empty() { -1 } else { 0 };
+    ui.set_backends(choices(available_backends.into_iter()));
+    ui.set_backend_index(backend_index);
     let reload_catalog = {
         let devices = Rc::clone(&devices);
         let last_backend = std::cell::Cell::new(String::new());
@@ -397,21 +431,21 @@ fn main() -> Result<(), slint::PlatformError> {
                 .get(ui.get_model_index() as usize)
                 .map(|m: &Model| m.id.clone());
             let name = ui.get_backend_name();
+            if name.is_empty() {
+                ui.set_model_index(-1);
+                ui.set_device_index(-1);
+                ui.set_status(label(&ui, "No backends available", "Нет доступных бэкендов").into());
+                refresh_options(&ui, &catalog);
+                return;
+            }
             let old_backend = last_backend.replace(name.to_string());
             if let Some(old) = devices.borrow().get(ui.get_device_index() as usize) {
                 selections.borrow_mut().insert(old_backend, old.id.clone());
             }
-            let available = if name == "CUDA" {
-                speech_cuda::devices(&backend_directory("cuda"))
-            } else if name == "ROCm" {
-                speech_rocm::devices(&backend_directory("rocm"))
-            } else if name == "Vulkan" {
-                std::env::current_exe().map_err(Into::into).and_then(|exe| {
-                    speech_vulkan::named_devices(&backend_directory("vulkan"), &exe)
-                })
-            } else {
-                speech_openvino::devices()
-            };
+            let available = initial_devices
+                .borrow_mut()
+                .remove(name.as_str())
+                .map_or_else(|| backend_devices(name.as_str()), Ok);
             let mut device_error = None;
             let available = match available {
                 Ok(list) if !list.is_empty() => list,
@@ -446,8 +480,10 @@ fn main() -> Result<(), slint::PlatformError> {
             } else {
                 index as i32
             });
+            let device = available.get(index).map_or("", |device| device.id.as_str());
+            let result = backend(name.as_str(), device).models();
             *devices.borrow_mut() = available;
-            *catalog = match backend(name.as_str(), "").models() {
+            *catalog = match result {
                 Ok(list) => {
                     ui.set_status(device_error.unwrap_or_default().into());
                     list
@@ -945,26 +981,6 @@ fn main() -> Result<(), slint::PlatformError> {
     let _ = sender.send(Command::Quit);
     let _ = worker.join();
     result
-}
-
-// In a local Cargo build, find the same DLLs as the development launch script.
-#[cfg(windows)]
-fn add_workspace_runtime() {
-    use std::env;
-    let Ok(exe) = env::current_exe() else { return };
-    let Some(workspace) = exe.ancestors().nth(3) else {
-        return;
-    };
-    if !workspace.join("backends/openvino/Cargo.toml").is_file() {
-        return;
-    }
-    let libs = workspace.join("../pyenv/Lib/site-packages/openvino/libs");
-    if libs.join("openvino_c.dll").is_file() {
-        let path = env::var_os("PATH").unwrap_or_default();
-        if let Ok(path) = env::join_paths(env::split_paths(&path).chain([libs])) {
-            env::set_var("PATH", path);
-        }
-    }
 }
 
 #[cfg(test)]

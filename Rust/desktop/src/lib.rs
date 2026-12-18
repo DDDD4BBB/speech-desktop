@@ -37,7 +37,16 @@ pub fn backend_directory(name: &str) -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
             let dir = parent.join("backends").join(name);
-            if parent.join("backends").is_dir() {
+            let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+            let target = workspace.join("target");
+            let is_workspace_build = target
+                .canonicalize()
+                .ok()
+                .zip(exe.canonicalize().ok())
+                .is_some_and(|(target, exe)| {
+                    exe.starts_with(target.join("debug")) || exe.starts_with(target.join("release"))
+                });
+            if parent.join("backends").is_dir() || !is_workspace_build {
                 return dir;
             }
         }
@@ -45,4 +54,31 @@ pub fn backend_directory(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../backends")
         .join(name)
+}
+
+/// Makes bundled Windows runtimes available to native libraries and plugins.
+/// Call this at process startup, before starting worker threads.
+#[cfg(windows)]
+pub fn configure_native_runtimes() {
+    use std::env;
+
+    let openvino = backend_directory("openvino");
+    let runtime = openvino.join("runtime");
+    let openvino_libs = if runtime.join("openvino_c.dll").is_file() {
+        runtime
+    } else {
+        openvino.join("../../../pyenv/Lib/site-packages/openvino/libs")
+    };
+    let cuda_libs = backend_directory("cuda").join("runtime");
+    let path = env::var_os("PATH").unwrap_or_default();
+    let bundled = [
+        (openvino_libs, "openvino_c.dll"),
+        (cuda_libs, "speech_cuda_adapter.dll"),
+    ]
+    .into_iter()
+    .filter(|(dir, library)| dir.join(library).is_file())
+    .filter_map(|(dir, _)| std::path::absolute(dir).ok());
+    if let Ok(path) = env::join_paths(bundled.chain(env::split_paths(&path))) {
+        env::set_var("PATH", path);
+    }
 }

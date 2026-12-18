@@ -7,7 +7,7 @@ C++-адаптер предоставляет C ABI для загрузки го
 В пакет входят движки `.engine`, файлы порядка тензоров `.ports` и метаданные модели.
 Если движок не удаётся загрузить, задание останавливается с ошибкой TensorRT.
 
-Для готовой сборки Windows x64 используйте [инструкцию по установке пакета из GitHub Release](../../../docs/setup.md#установка-cuda-из-github-release).
+Для готовой сборки Windows x64 используйте [инструкцию по подготовке движков](../../../docs/setup.md#подготовка-cuda).
 
 ## Сборка и подготовка моделей на Windows x64
 
@@ -38,7 +38,8 @@ cargo run -p speech-desktop
 
 В приложении выберите **CUDA** и GPU, для которой подготовлены движки. Для поставки
 нужны `speech_cuda_adapter.dll` в `backends/cuda/runtime/`, подготовленные пакеты в `devices/`
-и библиотеки CUDA Runtime и TensorRT в пути загрузки DLL. Исходные ONNX-файлы,
+и библиотеки CUDA Runtime и TensorRT, которые параметр `-BundleRuntime` добавляет
+в `backends/cuda/runtime/` при сборке. Исходные ONNX-файлы,
 `nvonnxparser` и `speech-cuda-prepare.exe` используются только при подготовке.
 Для сборки одной DLL опустите `-PreparationTools`. Ранее подготовленные пакеты
 `.engine` и `.ports` совместимы с адаптером при использовании той же GPU и версии TensorRT.

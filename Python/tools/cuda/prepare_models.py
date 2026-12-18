@@ -3,6 +3,7 @@
 import argparse
 import ctypes
 import msvcrt
+import os
 from pathlib import Path
 import re
 import shutil
@@ -45,6 +46,7 @@ def model_files(model, variant):
 
 class Adapter:
     def __init__(self, path):
+        os.environ["PATH"] = os.pathsep.join((str(path.parent), str(ROOT), os.environ.get("PATH", "")))
         self.library = ctypes.CDLL(str(path), winmode=0x8)
         handle = ctypes.c_void_p
         integer = ctypes.POINTER(ctypes.c_int)
