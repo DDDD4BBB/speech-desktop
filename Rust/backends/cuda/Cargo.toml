@@ -1,0 +1,10 @@
+[package]
+name = "speech-cuda"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow.workspace = true
+bytemuck = "1"
+speech-api = { path = "../../api" }
+speech-acoustic = { path = "../../acoustic" }

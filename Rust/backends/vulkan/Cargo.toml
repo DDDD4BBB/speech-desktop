@@ -1,0 +1,11 @@
+[package]
+name = "speech-vulkan"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow.workspace = true
+ort.workspace = true
+speech-onnx = { path = "../../onnx" }
+speech-api = { path = "../../api" }
+speech-acoustic = { path = "../../acoustic" }

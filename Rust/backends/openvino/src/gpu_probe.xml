@@ -1,0 +1,60 @@
+<?xml version="1.0"?>
+<net name="gpu_kernel_probe" version="11">
+	<layers>
+		<layer id="0" name="features" type="Parameter" version="opset1">
+			<data shape="1,64,160" element_type="f32" />
+			<output>
+				<port id="0" precision="FP32" names="features">
+					<dim>1</dim>
+					<dim>64</dim>
+					<dim>160</dim>
+				</port>
+			</output>
+		</layer>
+		<layer id="1" name="weights" type="Parameter" version="opset1">
+			<data shape="160,128" element_type="f32" />
+			<output>
+				<port id="0" precision="FP32" names="weights">
+					<dim>160</dim>
+					<dim>128</dim>
+				</port>
+			</output>
+		</layer>
+		<layer id="2" name="MatMul_3" type="MatMul" version="opset1">
+			<data transpose_a="false" transpose_b="false" />
+			<input>
+				<port id="0" precision="FP32">
+					<dim>1</dim>
+					<dim>64</dim>
+					<dim>160</dim>
+				</port>
+				<port id="1" precision="FP32">
+					<dim>160</dim>
+					<dim>128</dim>
+				</port>
+			</input>
+			<output>
+				<port id="2" precision="FP32" names="Result_4">
+					<dim>1</dim>
+					<dim>64</dim>
+					<dim>128</dim>
+				</port>
+			</output>
+		</layer>
+		<layer id="3" name="Result_4" type="Result" version="opset1" output_names="Result_4">
+			<input>
+				<port id="0" precision="FP32">
+					<dim>1</dim>
+					<dim>64</dim>
+					<dim>128</dim>
+				</port>
+			</input>
+		</layer>
+	</layers>
+	<edges>
+		<edge from-layer="0" from-port="0" to-layer="2" to-port="0" />
+		<edge from-layer="1" from-port="0" to-layer="2" to-port="1" />
+		<edge from-layer="2" from-port="2" to-layer="3" to-port="0" />
+	</edges>
+	<rt_info />
+</net>

@@ -1,0 +1,28 @@
+# Local tools and environments
+/.agents/
+/.scanner-work/
+/.venv/
+/pyenv/
+/Rust/AGENTS.md
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+!.env.example
+
+# Downloaded checkpoints, exported graphs and runtime packages
+/Python/models/
+/Python/ir/
+/Rust/backends/*/models/
+/Rust/backends/*/runtime/
+/Rust/target/
+/build.7z
+
+# Local recordings, transcripts, benchmark output and diagnostics
+/data/
+/Rust/transcript.json
+/original-info-signature.txt
+/original-model-signature.txt
+/quantized_info.csv
+*.log

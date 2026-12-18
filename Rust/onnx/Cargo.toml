@@ -1,0 +1,9 @@
+[package]
+name = "speech-onnx"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow.workspace = true
+speech-acoustic = { path = "../acoustic" }
+ort.workspace = true

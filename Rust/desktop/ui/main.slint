@@ -1,0 +1,305 @@
+import { Palette, ScrollView, ProgressIndicator, Button, CheckBox, ComboBox, LineEdit } from "std-widgets.slint";
+
+component TranscriptPane inherits VerticalLayout {
+    in property <string> heading;
+    in property <string> value;
+    vertical-stretch: 1;
+    spacing: 6px;
+    HorizontalLayout {
+        Text {
+            text: root.heading;
+            font-size: 16px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Button {
+            accessible-label: "Копировать " + root.heading;
+            width: 36px;
+            icon: @image-url("copy.png");
+            icon-size: 16px;
+            colorize-icon: true;
+            enabled: !root.value.is-empty;
+            clicked => {
+                editor.select-all();
+                editor.copy();
+                editor.clear-selection();
+            }
+        }
+    }
+    Rectangle {
+        min-height: 64px;
+        vertical-stretch: 1;
+        Rectangle {
+            x: 0;
+            width: parent.width;
+            background: Palette.control-background;
+            border-width: 1px;
+            border-color: Palette.border;
+            border-radius: 8px;
+        }
+        scroll := ScrollView {
+            y: 2px;
+            height: parent.height - 4px;
+            width: parent.width + 18px;
+            horizontal-scrollbar-policy: always-off;
+            vertical-scrollbar-policy: as-needed;
+            content-width: self.visible-width;
+            content-height: max(self.visible-height, editor.preferred-height + 20px);
+            editor := TextInput {
+                x: 12px;
+                y: 10px;
+                width: root.width - 24px;
+                height: self.preferred-height;
+                single-line: false;
+                read-only: true;
+                text: root.value;
+                font-size: 16px;
+                color: Palette.foreground;
+                wrap: word-wrap;
+                selection-background-color: Palette.selection-background;
+                selection-foreground-color: Palette.selection-foreground;
+            }
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Speech Desktop";
+    preferred-width: 780px;
+    preferred-height: 750px;
+    min-width: 590px;
+    min-height: 590px;
+
+    in property <[string]> models;
+    in property <[string]> mics;
+    in property <[string]> contexts;
+    in property <bool> supports-stream;
+    in property <bool> running;
+    in property <bool> downloading;
+    in property <float> download-fraction;
+    in property <string> status;
+    in property <string> raw;
+    in property <string> e2e;
+    in-out property <int> model-index;
+    in-out property <int> context-index;
+    in-out property <int> batch-context-ms: -1;
+    in-out property <int> stream-context-ms: -1;
+    callback context-selected(int);
+    callback theme-changed(int);
+    in-out property <bool> streaming;
+    in-out property <bool> microphone;
+    in-out property <string> input-path;
+    in-out property <string> output-path: "transcript.json";
+    out property <string> backend-name: engine.current-value;
+    in property <[string]> devices;
+    in-out property <int> device-index;
+    callback change-backend();
+    in-out property <int> mic-index;
+    pure callback valid-paths(string, string, bool) -> bool;
+    callback refresh-options();
+    in property <bool> supports-system-audio;
+    in-out property <bool> system-audio;
+    out property <bool> input-focused: source-input.has-focus;
+    public function paste-input() { source-input.paste(); }
+    callback start();
+    callback stop();
+
+    icon: @image-url("speech.png");
+    background: Palette.background;
+    private property <bool> settings: false;
+
+    HorizontalLayout {
+        x: 22px;
+        y: 22px;
+        width: root.width - 44px;
+        height: 36px;
+        spacing: 12px;
+        visible: root.settings;
+        Text {
+            text: "Настройки";
+            font-size: 23px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        Button {
+            text: "Готово";
+            primary: root.settings;
+            clicked => { root.settings = !root.settings; }
+        }
+    }
+    VerticalLayout {
+        x: 22px;
+        y: 78px;
+        width: root.width - 44px;
+        height: root.height - 100px;
+        visible: root.settings;
+        spacing: 10px;
+        Text { text: "Тема"; font-weight: 600; }
+        theme := ComboBox {
+            model: ["Системная", "Светлая", "Тёмная"];
+            selected(_) => {
+                Palette.color-scheme = self.current-index == 0 ? ColorScheme.unknown :
+                    self.current-index == 1 ? ColorScheme.light : ColorScheme.dark;
+                root.theme-changed(self.current-index);
+            }
+        }
+        Text { text: "Бэкенд"; font-weight: 600; }
+        engine := ComboBox {
+            enabled: !root.running;
+            model: ["OpenVINO", "Vulkan", "ROCm", "CUDA"];
+            selected(_) => { root.change-backend(); }
+        }
+        Text { text: "Модель"; font-weight: 600; }
+        ComboBox {
+            enabled: !root.running;
+            model: root.models;
+            current-index <=> root.model-index;
+            selected(_) => { root.refresh-options(); }
+        }
+        Text { text: "Устройство"; font-weight: 600; }
+        ComboBox {
+            enabled: !root.running;
+            model: root.devices;
+            current-index <=> root.device-index;
+        }
+        Text { text: "Файл результата"; font-weight: 600; }
+        LineEdit { enabled: !root.running; text <=> root.output-path; placeholder-text: "Путь к файлу .json"; }
+        if !root.output-path.to-lowercase().ends-with(".json"): Text {
+            text: "Укажите файл с расширением .json";
+        }
+        Text { text: root.status; wrap: word-wrap; }
+        Rectangle { vertical-stretch: 1; }
+    }
+    VerticalLayout {
+        x: 22px;
+        y: 22px;
+        width: root.width - 44px;
+        height: root.height - 44px;
+        visible: !root.settings;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 12px;
+            Rectangle {
+                height: 40px;
+                min-width: 260px;
+                horizontal-stretch: 1;
+                border-radius: 8px;
+                background: Palette.alternate-background;
+                HorizontalLayout {
+                    padding: 3px;
+                    spacing: 2px;
+                    Button {
+                        text: "Пакетный";
+                        primary: !root.streaming;
+                        enabled: !root.running;
+                        clicked => { root.streaming = false; root.refresh-options(); }
+                    }
+                    Button {
+                        text: "Потоковый";
+                        primary: root.streaming;
+                        enabled: !root.running && root.supports-stream;
+                        clicked => { root.streaming = true; root.refresh-options(); }
+                    }
+                }
+            }
+            Text { text: "Контекст"; vertical-alignment: center; }
+            ComboBox {
+                enabled: !root.running;
+                model: root.contexts;
+                current-index <=> root.context-index;
+                selected(_) => { root.context-selected(self.current-index); }
+            }
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                Button {
+                    width: 100%;
+                    height: 100%;
+                    accessible-label: "Настройки";
+                    clicked => { root.settings = true; }
+                }
+                Image {
+                    source: @image-url("settings.png");
+                    colorize: Palette.control-foreground;
+                    width: 22px;
+                    height: 22px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+        }
+        if root.streaming: HorizontalLayout {
+            spacing: 20px;
+            alignment: LayoutAlignment.start;
+            CheckBox {
+                text: "Микрофон"; checked <=> root.microphone;
+                enabled: !root.running && !root.system-audio;
+            }
+            if root.supports-system-audio: CheckBox {
+                text: "Звук компьютера"; checked <=> root.system-audio;
+                enabled: !root.running && !root.microphone;
+            }
+        }
+        if !root.microphone && !root.system-audio: Text {
+            text: "Аудиофайл или ссылка на видео"; font-weight: 600;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle {
+                height: 36px;
+                horizontal-stretch: 1;
+                mic := ComboBox {
+                    width: parent.width;
+                    height: parent.height;
+                    visible: root.microphone;
+                    enabled: !root.running;
+                    model: root.mics;
+                    current-index <=> root.mic-index;
+                }
+                source-input := LineEdit {
+                    width: parent.width;
+                    height: parent.height;
+                    visible: !root.microphone && !root.system-audio;
+                    enabled: !root.running;
+                    text <=> root.input-path;
+                    placeholder-text: "Вставьте ссылку или перетащите файл";
+                }
+                if root.system-audio: Text {
+                    text: "Устройство воспроизведения по умолчанию";
+                    vertical-alignment: center;
+                }
+            }
+            if !root.running: Button {
+                text: "Начать";
+                min-width: 108px;
+                primary: true;
+                enabled: root.device-index >= 0 && root.model-index >= 0 && root.context-index >= 0
+                    && root.valid-paths(root.input-path, root.output-path, root.microphone || root.system-audio);
+                clicked => { root.start(); }
+            }
+            if root.running: Button {
+                text: root.streaming ? "Завершить и сохранить" : "Отменить";
+                clicked => { root.stop(); }
+            }
+        }
+        if !root.status.is-empty: Text { text: root.status; wrap: word-wrap; }
+        if root.downloading: HorizontalLayout {
+            spacing: 10px;
+            ProgressIndicator {
+                horizontal-stretch: 1;
+                indeterminate: root.download-fraction < 0;
+                progress: max(0, root.download-fraction);
+            }
+            if root.download-fraction >= 0: Text {
+                text: round(root.download-fraction * 100) + " %";
+                min-width: 55px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+        TranscriptPane { heading: "С пунктуацией"; value: root.e2e; }
+        TranscriptPane { heading: "Исходный текст"; value: root.raw; }
+    }
+}

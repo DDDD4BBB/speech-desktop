@@ -1,0 +1,17 @@
+[package]
+name = "speech-audio"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow.workspace = true
+tempfile = "3"
+url = "2"
+cpal = "0.15"
+rubato = { version = "0.16", default-features = false }
+telluride-rs = "=49.0.0"
+dirs = "7.0.0"
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+serde_json.workspace = true
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }

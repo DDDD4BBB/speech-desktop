@@ -1,0 +1,11 @@
+[package]
+name = "speech-openvino"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+speech-api = { path = "../../api" }
+openvino = { version = "0.11.2", features = ["runtime-linking"] }
+speech-acoustic = { path = "../../acoustic" }

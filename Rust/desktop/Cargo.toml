@@ -1,0 +1,25 @@
+[package]
+name = "speech-desktop"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+speech-cuda = { path = "../backends/cuda" }
+speech-workflow = { path = "../workflow" }
+speech-api = { path = "../api" }
+speech-audio = { path = "../audio" }
+speech-rocm = { path = "../backends/rocm" }
+speech-vulkan = { path = "../backends/vulkan" }
+speech-openvino = { path = "../backends/openvino" }
+slint = { version = "1.18", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "unstable-winit-030"] }
+
+[build-dependencies]
+slint-build = "1.18"
+
+[dev-dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+
+[target."cfg(windows)".build-dependencies]
+winresource = { version = "0.1.34", default-features = false }

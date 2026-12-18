@@ -1,0 +1,11 @@
+[package]
+name = "speech-acoustic"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+speech-api = { path = "../api" }
+rustfft = "6"
+sentencepiece-rs = "0.2"

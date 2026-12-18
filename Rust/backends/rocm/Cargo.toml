@@ -1,0 +1,12 @@
+[package]
+name = "speech-rocm"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow.workspace = true
+speech-api = { path = "../../api" }
+speech-acoustic = { path = "../../acoustic" }
+
+libloading = '0.8'
+
