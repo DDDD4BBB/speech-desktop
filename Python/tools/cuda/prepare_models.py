@@ -9,8 +9,11 @@ import shutil
 import subprocess
 import tempfile
 
-BACKENDS = Path(__file__).resolve().parents[3] / "Rust" / "backends"
+ROOT = Path(__file__).resolve().parents[3]
+WORKSPACE = ROOT / "Rust"
+BACKENDS = (WORKSPACE if (WORKSPACE / "Cargo.toml").is_file() else ROOT) / "backends"
 BACKEND = BACKENDS / "cuda"
+BUNDLED_ONNX = BACKEND / "onnx"
 VARIANTS = ("ctc", "rnnt", "ssl")
 RNNT_HEADS = [f"{head}_{part}" for head in ("e2e", "raw") for part in ("predict", "joint")]
 
@@ -28,6 +31,7 @@ def model_files(model, variant):
     if variant == "rnnt":
         assets.extend(model / f"{head}_tokenizer.model" for head in ("e2e", "raw"))
         graphs.extend(model / f"{name}.onnx" for name in heads)
+    # CTC batch encoders already include the recognition heads.
     if variant != "ssl":
         for context in (160, 320, 640):
             stream = model / f"stream_{context}ms"
@@ -132,7 +136,8 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--device", type=int, help="N in CUDA.N")
     mode.add_argument("--devices", action="store_true", help="list CUDA GPUs")
-    parser.add_argument("--source", type=Path, default=BACKENDS / "vulkan" / "models")
+    default_source = BUNDLED_ONNX if BUNDLED_ONNX.is_dir() else BACKENDS / "vulkan" / "models"
+    parser.add_argument("--source", type=Path, default=default_source)
     parser.add_argument("--variants", nargs="+", choices=VARIANTS)
     args = parser.parse_args()
     if args.devices:

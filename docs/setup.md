@@ -123,4 +123,21 @@ cargo test --locked --manifest-path Rust/Cargo.toml --test parity rocm_middle_wa
 
 ### Подготовка CUDA
 
-По [инструкции для CUDA](../Rust/backends/cuda/README.md) соберите адаптер и подготовьте движки TensorRT для нужной GPU. Исходные графы ONNX и `nvonnxparser` нужны только при подготовке. В приложении выберите **CUDA** и устройство NVIDIA. При распознавании приложение загрузит готовые движки через C++-адаптер.
+Для Windows x64 доступен пакет подготовки CUDA из GitHub Release. Для собственного набора моделей или сборки адаптера воспользуйтесь [инструкцией по сборке из исходников](../Rust/backends/cuda/README.md).
+
+#### Установка CUDA из GitHub Release
+
+1. Скачайте архивы `speech-desktop-v0.1.1-windows-x64.zip` и `backend-cuda-v0.1.1-windows-x64.7z` и распакуйте их в одну папку. [GitHub Release v0.1.1](https://github.com/DDDD4BBB/speech-desktop/releases/tag/v0.1.1)
+2. Установите драйвер NVIDIA, [CUDA Toolkit 12.9](https://developer.nvidia.com/cuda-toolkit-archive), [Microsoft Visual C++ Redistributable x64](https://aka.ms/vc14/vc_redist.x64.exe) и [Python 3.12 x64](https://www.python.org/downloads/windows/). Распакуйте [TensorRT 10.13.2.6 для CUDA 12.9](https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/10.13.2/zip/TensorRT-10.13.2.6.Windows.win10.cuda-12.9.zip).
+3. Откройте PowerShell в папке приложения, подставьте пути к CUDA и TensorRT и выполните команды. В `--device 0` подставьте индекс нужной GPU из списка.
+
+~~~powershell
+$trt = 'C:\SDK\TensorRT-10.13.2.6'
+$cuda = 'C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.9'
+$env:PATH = "$trt\lib;$trt\bin;$cuda\bin;$env:PATH"
+py -3.12 .\Python\tools\cuda\prepare_models.py --devices
+py -3.12 .\Python\tools\cuda\prepare_models.py --device 0 --variants ctc
+.\speech-desktop.exe
+~~~
+
+Дождитесь завершения сборки перед запуском приложения. Скрипт проверяет загрузку движков и сохраняет их в `backends\cuda\devices\<UUID GPU>\models\ctc\`. В приложении выберите **CUDA**, нужное устройство и модель **ctc**. Доступны полный пакетный контекст и потоковый контекст 160 мс. При смене GPU или версии TensorRT повторите сборку. Подробности и пример для CLI есть в `README-CUDA.md` внутри архива.
