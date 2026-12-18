@@ -107,10 +107,9 @@ fn translate(message: &str, russian: bool) -> Option<String> {
             "launch Vulkan adapter probe",
             "Не удалось запустить проверку адаптеров Vulkan",
         ),
-        ("CUDA worker stopped", "Процесс CUDA завершился"),
         (
-            "Install speech-cuda in cuda/runtime and the NVIDIA TensorRT and CUDA libraries",
-            "Установите speech-cuda в cuda/runtime и библиотеки NVIDIA TensorRT и CUDA",
+            "Cannot load CUDA adapter",
+            "Не удалось загрузить адаптер CUDA. Проверьте путь к библиотекам NVIDIA TensorRT и CUDA",
         ),
         (
             "selected HIP device is unavailable",

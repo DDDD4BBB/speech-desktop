@@ -4688,6 +4688,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "libloading 0.8.9",
  "speech-acoustic",
  "speech-api",
 ]

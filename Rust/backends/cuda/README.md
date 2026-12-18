@@ -1,32 +1,45 @@
 # CUDA для Speech Desktop
 
-Нативный процесс на C++ использует CUDA Runtime (cudart), TensorRT 10 (nvinfer)
-и nvonnxparser. Python и ONNX Runtime этому бэкенду не нужны.
-Для каждого графа создаётся отдельный процесс и собирается движок на выбранной GPU.
-Дискового кеша нет. Сборка может занять несколько минут и потребовать много видеопамяти.
-Входы должны иметь фиксированный размер, поддерживаются линейные FP32 и INT64.
-TF32 отключён. При ошибке TensorRT задание останавливается без переключения на CPU.
+`speech-desktop` загружает `speech_cuda_adapter.dll` при использовании CUDA.
+C++-адаптер предоставляет C ABI для загрузки готовых движков TensorRT 10
+и их выполнения через CUDA Runtime в процессе приложения.
+Пакеты лежат в `backends/cuda/devices/<UUID GPU>/models/`.
+В пакет входят движки `.engine`, файлы порядка тензоров `.ports` и метаданные модели.
+Если движок не удаётся загрузить, задание останавливается с ошибкой TensorRT.
 
-## Windows x64
+## Сборка и подготовка моделей на Windows x64
 
-Установите совместимые CUDA Toolkit и TensorRT 10.x SDK (ZIP), драйвер NVIDIA и
-Visual Studio с инструментами C++. В Developer PowerShell x64 из каталога Rust
-укажите фактический путь к SDK. Каталоги с DLL должны быть в PATH при запуске приложения.
+Установите драйвер NVIDIA, совместимые CUDA Toolkit и TensorRT 10.x SDK (ZIP), а также
+Visual Studio с инструментами C++. В Developer PowerShell x64 из каталога `Rust`
+укажите фактический путь к SDK.
 
 ~~~powershell
 $trt = 'C:\SDK\TensorRT-10.x'
 $env:PATH = "$trt\bin;$trt\lib;$env:CUDA_PATH\bin;$env:PATH"
-.\backends\cuda\build.ps1 -TensorRT $trt
-.\backends\cuda\runtime\speech-cuda.exe --devices
+.\backends\cuda\build.ps1 -TensorRT $trt -PreparationTools
+python ..\Python\tools\cuda\prepare_models.py --devices
+~~~
+
+Команда показывает индексы GPU в формате `CUDA.0`, `CUDA.1` и далее.
+Подготовьте [графы ONNX](../../../README.md#подготовка-vulkan) и из каталога `Rust` выполните:
+
+~~~powershell
+python ..\Python\tools\cuda\prepare_models.py --device 0
 cargo run -p speech-desktop
 ~~~
 
-Выберите CUDA и GPU в интерфейсе. Для поставки положите speech-cuda.exe в
-backends/cuda/runtime. Пакеты моделей читаются из backends/cuda/models.
-Если каталога нет, используются ONNX-файлы из backends/rocm/models.
-Для его подготовки [экспортируйте графы Vulkan](../../../README.md#подготовка-vulkan)
-и выполните `python Python/tools/rocm/prepare_models.py` из корня проекта.
-Библиотеки AMD для выполнения CUDA-задания не нужны.
+По умолчанию скрипт ищет экспортированные модели в `Rust/backends/vulkan/models`.
+Параметр `--source` задаёт другой каталог экспорта, а `--variants ctc rnnt ssl` позволяет
+выбрать нужные варианты. Сборка движков может занять несколько минут и потребовать
+много видеопамяти. TF32 отключён. Повторите подготовку для каждой используемой GPU
+и после смены версии TensorRT. Перед обновлением пакета закройте приложение.
+
+В приложении выберите **CUDA** и GPU, для которой подготовлены движки. Для поставки
+нужны `speech_cuda_adapter.dll` в `backends/cuda/runtime/`, подготовленные пакеты в `devices/`
+и библиотеки CUDA Runtime и TensorRT в пути загрузки DLL. Исходные ONNX-файлы,
+`nvonnxparser` и `speech-cuda-prepare.exe` используются только при подготовке.
+Для сборки одной DLL опустите `-PreparationTools`. Ранее подготовленные пакеты
+`.engine` и `.ports` совместимы с адаптером при использовании той же GPU и версии TensorRT.
 
 ## Проверка
 
@@ -35,4 +48,4 @@ cargo test -p speech-cuda
 cargo test -p speech-desktop --test parity cuda_middle_wav -- --ignored --nocapture
 ~~~
 
-Вторая команда требует GPU, нативный процесс, модели и эталонную запись проекта.
+Вторая команда требует GPU, готовые движки и эталонную запись проекта.

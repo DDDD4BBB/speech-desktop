@@ -1,3 +1,7 @@
+#[cfg(not(feature = "gui"))]
+fn main() {}
+
+#[cfg(feature = "gui")]
 fn main() {
     #[cfg(windows)]
     {

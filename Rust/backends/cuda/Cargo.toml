@@ -6,5 +6,6 @@ edition = "2021"
 [dependencies]
 anyhow.workspace = true
 bytemuck = "1"
+libloading = "0.8"
 speech-api = { path = "../../api" }
 speech-acoustic = { path = "../../acoustic" }

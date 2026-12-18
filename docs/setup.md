@@ -1,0 +1,126 @@
+# Зависимости и подготовка моделей
+
+После клонирования выберите бэкенд и установите его зависимости. Чтобы получить пакеты из исходных весов, [создайте Python-окружение и скачайте модели](python.md#создание-окружения-с-нуля). Веса, экспортированные графы, нативные пакеты, тестовые записи и результаты хранятся локально.
+
+Команды ниже выполняются из корня проекта.
+
+## Стороннее ПО
+
+Для запуска готового приложения нужен пакет моделей в каталоге `backends/` и библиотеки выбранного бэкенда. Для распознавания файлов и видео по ссылке установите [FFmpeg](https://ffmpeg.org/download.html) и добавьте его в `PATH`. Для интерактивного входа в YouTube нужен Chrome, Edge или Chromium.
+
+- **Сборка в Windows.** Rust и Cargo с MSVC toolchain, Visual Studio Build Tools с рабочей нагрузкой «Разработка классических приложений на C++» и Windows SDK.
+- **Сборка в Linux.** Rust и Cargo, системный компилятор и линкер (например, пакет `build-essential` в Debian/Ubuntu), `pkg-config` и заголовки ALSA (`libasound2-dev`). Для окна приложения нужна графическая сессия X11 или Wayland.
+- **Подготовка моделей и запуск Python-примеров.** Python 3.12, [uv](https://docs.astral.sh/uv/getting-started/installation/) для команд установки из документации и пакеты из `Python/requirements.txt`, включая PyTorch и OpenVINO. Для захвата с микрофона через Python на Linux нужна системная библиотека PortAudio (`libportaudio2` в Debian/Ubuntu). Готовое приложение с подготовленным пакетом запускается без Python и Cargo.
+
+| Бэкенд | Для запуска | Для подготовки пакета |
+|---|---|---|
+| OpenVINO | Нативный OpenVINO Runtime с плагином CPU или GPU. Для Intel GPU нужен драйвер с поддержкой OpenCL. В Windows скрипт запуска добавляет в `PATH` DLL из Python-пакета OpenVINO при наличии окружения `pyenv`. В Linux библиотеки должны быть доступны системному загрузчику. | Python-окружение проекта и исходные веса. [Подготовка OpenVINO](#подготовка-openvino) |
+| Vulkan | Драйвер с поддержкой Vulkan, загрузчик Vulkan (`vulkan-1.dll` в Windows, `libvulkan.so.1` в Linux), ONNX Runtime 1.31.1 и плагин WebGPU 0.6.0 с Dawn. Скрипт подготовки устанавливает нативный комплект. | Python-окружение проекта, пакет `onnx==1.23.2` и исходные веса. [Подготовка Vulkan](#подготовка-vulkan) |
+| ROCm | Совместимый AMD GPU, драйвер, HIP Runtime и нативный MIGraphX с C API. Для Windows x64 описана сборка локального комплекта для Radeon 780M (`gfx1103`). | Python-окружение проекта, подготовленные ONNX-графы из каталога Vulkan и исходные веса той же ревизии. Для распаковки комплекта Windows нужен 7-Zip. [Подготовка ROCm](#подготовка-rocm) |
+| CUDA | Совместимый NVIDIA GPU и драйвер, CUDA Runtime, TensorRT 10.x (`nvinfer`), `speech_cuda_adapter.dll` и готовые движки TensorRT. Инструкция рассчитана на Windows x64. | CUDA Toolkit, TensorRT 10.x SDK с `nvonnxparser`, инструменты C++ из Visual Studio и экспортированные графы модели. [Подготовка CUDA](#подготовка-cuda) |
+
+### Библиотеки для запуска готовой сборки
+
+- **Windows x64.** Установите Microsoft Visual C++ Redistributable (x64). Он предоставляет `VCRUNTIME140.dll` для `speech-desktop.exe` и библиотеки MSVC, которые используют нативные бэкенды.
+- **Linux.** Для звука нужна ALSA (`libasound.so.2`). Для интерфейса нужны библиотеки выбранной графической сессии X11 или Wayland, XKB (`libxkbcommon.so.0`) и Fontconfig (`libfontconfig.so.1`). В Debian/Ubuntu это пакеты `libasound2` или `libasound2t64` в зависимости от версии системы, `libxkbcommon0` и `libfontconfig1`. Для Wayland используются `libwayland-client0` и `libwayland-cursor0`, для X11 — `libx11-6` и `libxcb1`.
+
+| Бэкенд | Windows | Linux |
+|---|---|---|
+| OpenVINO | `openvino_c.dll`, `openvino.dll`, `openvino_ir_frontend.dll`, `tbb12.dll` и плагин устройства `openvino_intel_cpu_plugin.dll` или `openvino_intel_gpu_plugin.dll`. Для GPU также нужен `OpenCL.dll` из комплекта драйвера. Добавьте каталог полного OpenVINO Runtime в `PATH`. | `libopenvino_c.so`, `libopenvino.so`, `libopenvino_ir_frontend.so`, TBB и плагин `libopenvino_intel_cpu_plugin.so` или `libopenvino_intel_gpu_plugin.so`. Для GPU также нужны загрузчик OpenCL и драйвер Intel. Используйте окружение установленного OpenVINO Runtime. |
+| Vulkan | `onnxruntime.dll`, `onnxruntime_providers_shared.dll`, `onnxruntime_providers_webgpu.dll` и `vulkan-1.dll` в `backends/vulkan/runtime/`. | `libonnxruntime.so`, `libonnxruntime_providers_shared.so` и `libonnxruntime_providers_webgpu.so` в `backends/vulkan/runtime/`. Системный загрузчик Vulkan `libvulkan.so.1` доступен в пакете `libvulkan1` в Debian/Ubuntu. |
+| ROCm | `migraphx_c.dll`, `migraphx_gpu.dll`, `amdhip64_7.dll`, `rocblas.dll` и остальные файлы подготовленного комплекта `backends/rocm/runtime/gfx1103/`. | `libmigraphx_c.so`, `libamdhip64.so` и их зависимости из установленного ROCm и MIGraphX. Для нестандартного каталога задайте `SPEECH_ROCM_LIB_DIR` и настройте `LD_LIBRARY_PATH`. |
+| CUDA | `nvinfer_10.dll` и DLL CUDA Runtime (`cudart64_*.dll`) в `PATH`. Файл `speech_cuda_adapter.dll` должен лежать в `backends/cuda/runtime/`. | В проекте описана сборка адаптера CUDA для Windows x64. |
+
+Названия в таблице помогут определить недостающую библиотеку по сообщению загрузчика. Устанавливайте нативные комплекты целиком, поскольку плагины могут загружать дополнительные библиотеки из того же комплекта.
+
+#### Где скачать библиотеки
+
+- **Windows.** [Скачать Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe). [Страница загрузок Microsoft](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/).
+- **Linux.** Устанавливайте системные библиотеки через менеджер пакетов своего дистрибутива. Страницы пакетов Debian — [ALSA для Debian 12](https://packages.debian.org/bookworm/libasound2), [ALSA для Debian 13](https://packages.debian.org/trixie/libasound2t64), [XKB](https://packages.debian.org/trixie/libxkbcommon0), [Fontconfig](https://packages.debian.org/trixie/libfontconfig1), [Wayland Client](https://packages.debian.org/trixie/libwayland-client0), [Wayland Cursor](https://packages.debian.org/trixie/libwayland-cursor0), [X11](https://packages.debian.org/trixie/libx11-6) и [XCB](https://packages.debian.org/trixie/libxcb1).
+- **OpenVINO.** [OpenVINO Runtime для Windows](https://docs.openvino.ai/2026/get-started/install-openvino/install-openvino-windows.html), [OpenVINO Runtime для Linux](https://docs.openvino.ai/2026/get-started/install-openvino/install-openvino-linux.html) и [установка драйвера Intel GPU и OpenCL](https://docs.openvino.ai/2026/get-started/install-openvino/configurations/configurations-intel-gpu.html).
+- **Vulkan.** Скрипт из раздела [«Подготовка Vulkan»](#подготовка-vulkan) скачивает [ONNX Runtime 1.31.1](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.31.1) и [провайдер WebGPU 0.6.0 (.nupkg)](https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.ep.webgpu/0.6.0/microsoft.ml.onnxruntime.ep.webgpu.0.6.0.nupkg). Системный загрузчик Vulkan для Linux доступен в пакете [`libvulkan1`](https://packages.debian.org/stable/libvulkan1).
+- **ROCm.** [Установка ROCm и MIGraphX на Linux](https://rocm.docs.amd.com/projects/AMDMIGraphX/en/docs-2.19.0/install/install-migraphx.html). Для Windows используйте [релиз MIGraphX-Windows](https://github.com/lc700x/MIGraphX-Windows/releases/tag/v10.1.0a20260822) и команды из раздела [«Подготовка ROCm»](#подготовка-rocm).
+- **CUDA.** [Архив версий CUDA Toolkit](https://developer.nvidia.com/cuda-toolkit-archive) и [загрузка TensorRT 10.x](https://developer.nvidia.com/tensorrt/download/10x). Выбирайте версии CUDA и TensorRT по [таблице совместимости TensorRT 10.x](https://docs.nvidia.com/deeplearning/tensorrt/10.x.x/getting-started/support-matrix.html).
+
+## Подготовка пакетов моделей
+
+### Подготовка OpenVINO
+
+После установки Python-зависимостей и скачивания контрольных точек выполните из корня проекта в активированном окружении:
+
+```sh
+python Python/tools/openvino/export_profiles.py --complete
+python Python/tools/openvino/prepare_models.py
+```
+
+Экспорт работает на CPU. Скрипты создают пакетные и потоковые графы для CTC и RNN-T, пакетные графы для SSL и устанавливают их в `Rust/backends/openvino/models/`. В приложении выберите **OpenVINO**, устройство и модель.
+
+### OpenVINO RNN-T INT8
+
+Для готового пакета выберите **OpenVINO → CPU → rnnt-int8**. Если приложение уже открыто, переключите бэкенд и вернитесь к OpenVINO, чтобы обновить список. Пакет находится в `Rust/backends/openvino/models/rnnt-int8/`. Идентификатор в интерфейсе берётся из имени папки, а `cfg.model_name` внутри остаётся `rnnt` для выбора декодера.
+
+#### Как воспроизвести квантизацию
+
+1. Подготовьте исходный пакет `Rust/backends/openvino/models/rnnt/` со всеми восемью графами `encoder_*.xml`, тремя `stream_*ms/step.xml`, парными BIN и ресурсами декодера. Для экспорта нужны FFmpeg в PATH, NumPy и OpenVINO из `Python/requirements.txt`. Оставьте минимум 3 ГБ свободного места для нового пакета.
+2. Выберите локальную речевую запись продолжительностью от 30 секунд. Для приведённой команды нужен файл с 90 секундами речи.
+3. Из корня проекта выполните в PowerShell следующие команды. При наличии готовой папки `rnnt-int8` скрипт остановится. Параметр `--models` позволяет выбрать другой каталог с исходной папкой `rnnt`.
+
+```powershell
+$audio = 'путь/к/калибровочной-записи.wav'
+.\pyenv\Scripts\python.exe Python/tools/openvino/quantize_rnnt.py --audio $audio --seconds 90
+```
+
+4. Скрипт преобразует звук в моно 16 кГц и вычисляет 64 логарифмических мел-признака. Для каждого графа он измеряет максимальные абсолютные значения входов линейных слоёв. В потоке состояние энкодера и фронтенда переносится между блоками. Веса MatMul с постоянной матрицей квантизуются симметрично по выходным каналам, активации — по тензору через FakeQuantize с 255 уровнями. Декодеры, потоковый фронтенд и интерфейсы кешей сохраняют исходную точность.
+5. Дождитесь проверки всех 11 графов. Скрипт компилирует каждый на CPU и проверяет наличие операций INT8 в графе исполнения. После успешной проверки временный пакет перемещается в каталог моделей.
+6. Запустите проверку через Rust. Тест сравнивает длины выходов и обе версии текста с исходной моделью. Для короткого и длинного профилей используются `data/middle.wav` и три повтора записи. Потоковая проверка охватывает 160, 320 и 640 мс. Порог теста — не более 20% словесных правок относительно исходного вывода для каждой версии текста. Это проверка регрессии на одном примере. Для оценки точности на других записях нужен размеченный набор.
+
+```powershell
+$env:PATH = "$PWD\pyenv\Lib\site-packages\openvino\libs;$env:PATH"
+$env:SPEECH_TEST_DEVICE = 'CPU'
+cargo test --locked --release --manifest-path Rust/Cargo.toml -p speech-desktop --test parity openvino_rnnt_int8_profiles -- --ignored --nocapture
+```
+
+### Подготовка Vulkan
+
+Vulkan — тестовый бэкенд. Его текущая производительность пока не удовлетворяет требованиям проекта.
+
+В Slint выберите **Vulkan** в списке «Бэкенд». CTC и RNN-T используют пакетные и потоковые ONNX-графы. SSL выдаёт признаки в пакетном режиме. Графы лежат в `Rust/backends/vulkan/models/<модель>/`, нативные библиотеки — в соседней папке `runtime/`. Нужен драйвер с поддержкой Vulkan. На Linux также требуется `libvulkan.so.1`.
+
+Для подготовки пакета из локальных контрольных точек выполните команды из корня проекта в Python-окружении из раздела «Создание окружения с нуля». Полный набор графов занимает около 23 ГБ. Параметр `--variants ctc` ограничивает экспорт одной моделью.
+
+```sh
+python -m pip install onnx==1.23.2
+python Python/tools/vulkan/prepare_runtime.py
+python Python/tools/vulkan/prepare_models.py
+cargo test --locked --manifest-path Rust/Cargo.toml --test parity vulkan_middle_wav -- --ignored
+```
+
+Скрипт подготовки проверяет SHA-256 двух архивов NuGet. В Windows запускайте его на целевом компьютере с установленным драйвером Vulkan, чтобы он скопировал системный загрузчик рядом с Dawn. При распознавании сеть и Python не требуются. Для записи профиля операторов укажите существующую папку в `SPEECH_VULKAN_PROFILE_DIR`. ONNX Runtime может выполнять отдельные операторы на CPU.
+
+Для поставки пользователю соберите исполняемый файл отдельно для каждой ОС. Положите рядом каталог `backends/`. Для бэкенда OpenVINO сделайте его библиотеки доступными загрузчику через `PATH` в Windows или `LD_LIBRARY_PATH` в Linux. При таком запуске Cargo, Python, PyTorch и исходные контрольные точки не требуются. Зафиксированные версии Rust-зависимостей находятся в `Rust/Cargo.lock`.
+
+В результате `seconds` означает длительность обработанного аудио. Поле `processing_seconds` измеряется монотонными часами от начала задания до сохранения отчёта и включает подготовку модели, чтение аудио и распознавание. При записи с микрофона сюда входит ожидание звука.
+
+### Подготовка ROCm
+
+В списке **Бэкенд** выберите **ROCm**, затем совместимый AMD GPU. Бэкенд загружает графы ONNX напрямую через C API MIGraphX. На Linux установите ROCm и MIGraphX и добавьте каталог их библиотек в путь загрузчика. Если библиотеки лежат вне системного пути, задайте `SPEECH_ROCM_LIB_DIR` для `libmigraphx_c.so` и `libamdhip64.so`, а для их зависимостей настройте `LD_LIBRARY_PATH`.
+
+Для Radeon 780M (`gfx1103`) на Windows x64 используется локальный комплект MIGraphX. Скачайте `build.7z` из [релиза MIGraphX-Windows](https://github.com/lc700x/MIGraphX-Windows/releases/tag/v10.1.0a20260822). Установите библиотеки AMD в каталог проекта и передайте установщику путь к архиву. Для распаковки нужен 7-Zip.
+
+```powershell
+uv pip install --python pyenv/Scripts/python.exe --target Rust/backends/rocm/runtime/sdk --no-deps --index-url https://rocm.nightlies.amd.com/whl-multi-arch/ rocm-sdk-core==10.1.0a20260822 rocm-sdk-libraries==10.1.0a20260822 rocm-sdk-device-gfx1103==10.1.0a20260822
+pyenv/Scripts/python.exe Python/tools/rocm/prepare_gfx1103.py build.7z Rust/backends/rocm/runtime/sdk --seven-zip "C:/Program Files/7-Zip/7z.exe"
+pyenv/Scripts/python.exe Python/tools/rocm/prepare_models.py
+```
+
+Установщик сверяет SHA-256 архива и подготавливает `runtime/gfx1103`. Устройство перечисляется через HIP. Граф компилируется на выбранном GPU и сохраняется в `backends/rocm/runtime/cache/native`, откуда его можно загрузить после перезапуска. На Radeon 780M используются rocBLAS и кэш ядер MIOpen.
+
+`prepare_models.py` устанавливает CTC, RNN-T и SSL в `backends/rocm/models/`. Он берёт общий пакет ONNX из каталога Vulkan и из локальных контрольных точек той же ревизии экспортирует `encoder_*.native.onnx` для пакетных контекстов 160, 320 и 640 мс. Повторите команду для обновления уже установленного пакета. Для работы приложения Python не требуется.
+
+```sh
+cargo test --locked --manifest-path Rust/Cargo.toml --test parity rocm_middle_wav -- --ignored
+```
+
+### Подготовка CUDA
+
+По [инструкции для CUDA](../Rust/backends/cuda/README.md) соберите адаптер и подготовьте движки TensorRT для нужной GPU. Исходные графы ONNX и `nvonnxparser` нужны только при подготовке. В приложении выберите **CUDA** и устройство NVIDIA. При распознавании приложение загрузит готовые движки через C++-адаптер.

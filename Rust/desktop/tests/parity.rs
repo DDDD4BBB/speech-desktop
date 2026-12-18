@@ -431,7 +431,7 @@ fn check_rnnt_text(
 }
 
 #[test]
-#[ignore = "requires NVIDIA GPU, CUDA worker and reference recording"]
+#[ignore = "requires NVIDIA GPU, CUDA adapter, prepared engines and reference recording"]
 fn cuda_middle_wav() -> Result<()> {
     let root = speech_desktop::backend_directory("cuda");
     let devices = speech_cuda::devices(&root)?;

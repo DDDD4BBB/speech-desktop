@@ -24,6 +24,7 @@ cookies.txt
 /Python/ir/
 /Rust/backends/*/models/
 /Rust/backends/*/runtime/
+/Rust/backends/cuda/devices/
 /target/
 /Rust/target/
 /build.7z

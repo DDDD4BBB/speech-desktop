@@ -1,100 +1,252 @@
 use anyhow::{ensure, Context, Result};
+use libloading::Library;
 use speech_api::Device;
 use std::{
-    io::{BufRead, BufReader, Read, Write},
-    path::{Path, PathBuf},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    ffi::{c_char, c_void, CStr, CString},
+    path::Path,
+    ptr,
+    sync::Arc,
 };
 
-fn command(root: &Path) -> Command {
-    let mut cmd = Command::new(
-        root.join("runtime")
-            .join(format!("speech-cuda{}", std::env::consts::EXE_SUFFIX)),
-    );
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    cmd
+#[repr(C)]
+#[derive(Default)]
+struct PortInfo {
+    kind: i32,
+    rank: i32,
+    dims: [i64; 8],
 }
+
+#[repr(C)]
+struct Input {
+    data: *const u8,
+    size: usize,
+}
+
+type Handle = *mut c_void;
+type DeviceInfo = unsafe extern "C" fn(i32, *mut c_char, *mut c_char) -> i32;
+
+struct Api {
+    error: unsafe extern "C" fn() -> *const c_char,
+    count: unsafe extern "C" fn(*mut i32) -> i32,
+    device: DeviceInfo,
+    open: unsafe extern "C" fn(i32, *const c_char, *mut Handle, *mut i32) -> i32,
+    close: unsafe extern "C" fn(Handle),
+    port: unsafe extern "C" fn(Handle, i32, i32, *mut PortInfo) -> i32,
+    infer: unsafe extern "C" fn(Handle, *const Input, usize) -> i32,
+    output: unsafe extern "C" fn(Handle, i32, *mut u8, usize) -> i32,
+    _library: Library,
+}
+
+impl Api {
+    fn load(root: &Path) -> Result<Self> {
+        let path = root.join("runtime").join(format!(
+            "{}speech_cuda_adapter{}",
+            std::env::consts::DLL_PREFIX,
+            std::env::consts::DLL_SUFFIX
+        ));
+        let absolute = path.canonicalize().with_context(|| {
+            format!(
+                "Install the CUDA adapter and NVIDIA TensorRT and CUDA libraries: {}",
+                path.display()
+            )
+        })?;
+        // SAFETY: This installation path contains the project's native adapter, which is trusted as executable code.
+        #[cfg(windows)]
+        let library = unsafe {
+            use libloading::os::windows::{
+                Library as WindowsLibrary, LOAD_WITH_ALTERED_SEARCH_PATH,
+            };
+            WindowsLibrary::load_with_flags(absolute, LOAD_WITH_ALTERED_SEARCH_PATH)
+                .map(Library::from)
+        };
+        // SAFETY: The absolute path identifies the project's trusted native library.
+        #[cfg(not(windows))]
+        let library = unsafe { Library::new(absolute) };
+        let library = library.context("Cannot load CUDA adapter")?;
+        // SAFETY: These versioned symbols have the signatures defined in adapter.cpp.
+        // The library stays loaded for as long as any of these functions can be called.
+        unsafe {
+            Ok(Self {
+                error: *library.get(b"speech_cuda_v1_error")?,
+                count: *library.get(b"speech_cuda_v1_count")?,
+                device: *library.get(b"speech_cuda_v1_device")?,
+                open: *library.get(b"speech_cuda_v1_open")?,
+                close: *library.get(b"speech_cuda_v1_close")?,
+                port: *library.get(b"speech_cuda_v1_port")?,
+                infer: *library.get(b"speech_cuda_v1_infer")?,
+                output: *library.get(b"speech_cuda_v1_output")?,
+                _library: library,
+            })
+        }
+    }
+
+    fn check(&self, status: i32) -> Result<()> {
+        // SAFETY: On this thread the adapter always returns a live, NUL-terminated diagnostic.
+        ensure!(
+            status == 0,
+            "TensorRT: {}",
+            unsafe { CStr::from_ptr((self.error)()) }.to_string_lossy()
+        );
+        Ok(())
+    }
+
+    fn device(&self, index: i32) -> Result<(String, String)> {
+        let mut name = [0; 256];
+        let mut key = [0; 33];
+        // SAFETY: Both writable arrays have the sizes required by the adapter.
+        self.check(unsafe { (self.device)(index, name.as_mut_ptr(), key.as_mut_ptr()) })?;
+        // SAFETY: Success guarantees that the adapter wrote NUL-terminated strings within both arrays.
+        let (name, key) = unsafe { (CStr::from_ptr(name.as_ptr()), CStr::from_ptr(key.as_ptr())) };
+        Ok((
+            name.to_string_lossy().into_owned(),
+            key.to_str()?.to_owned(),
+        ))
+    }
+}
+
 /// Перечисляет GPU через нативный CUDA Runtime.
 ///
 /// # Errors
-/// Возвращает ошибку запуска или диагностику CUDA.
+/// Возвращает ошибку загрузки адаптера или диагностику CUDA.
 pub fn devices(root: &Path) -> Result<Vec<Device>> {
-    let out = command(root)
-        .arg("--devices")
-        .output()
-        .context("Установите speech-cuda в cuda/runtime и библиотеки NVIDIA TensorRT и CUDA")?;
-    ensure!(
-        out.status.success(),
-        "CUDA {:?}: {}",
-        out.status,
-        String::from_utf8_lossy(&out.stderr)
-    );
-    Ok(String::from_utf8(out.stdout)?
-        .lines()
-        .enumerate()
-        .map(|(i, name)| Device {
-            id: format!("CUDA.{i}"),
-            label: format!("GPU {i} · {name}"),
+    let api = Api::load(root)?;
+    let mut count = 0;
+    // SAFETY: The adapter writes only one i32.
+    api.check(unsafe { (api.count)(&mut count) })?;
+    (0..count)
+        .map(|index| {
+            let (name, _) = api.device(index)?;
+            Ok(Device {
+                id: format!("CUDA.{index}"),
+                label: format!("GPU {index} · {name}"),
+            })
         })
-        .collect())
+        .collect()
+}
+
+fn device_index(device: &str) -> Result<i32> {
+    let index = device
+        .strip_prefix("CUDA.")
+        .context("expected CUDA.N")?
+        .parse()
+        .context("invalid CUDA device index")?;
+    ensure!(index >= 0, "invalid CUDA device index");
+    Ok(index)
+}
+
+pub(crate) fn device_key(root: &Path, device: &str) -> Result<String> {
+    let (_, key) = Api::load(root)?.device(device_index(device)?)?;
+    ensure!(
+        key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "invalid CUDA device UUID"
+    );
+    Ok(key)
 }
 
 pub struct Runtime {
-    root: PathBuf,
-    index: u32,
+    api: Arc<Api>,
+    index: i32,
 }
+
 impl speech_acoustic::Runtime for Runtime {
     type Graph = Graph;
-    const EXT: &'static str = "onnx";
+    const EXT: &'static str = "engine";
+
+    fn installed(path: &Path) -> bool {
+        path.is_file() && path.with_extension("ports").is_file()
+    }
+
     fn new(device: &str, dir: &Path) -> Result<Self> {
-        let index = device
-            .strip_prefix("CUDA.")
-            .context("expected CUDA.N")?
-            .parse()?;
+        let index = device_index(device)?;
         let root = dir
             .ancestors()
-            .nth(3)
-            .context("missing backends directory")?
-            .join("cuda");
-        Ok(Self { root, index })
+            .nth(4)
+            .context("missing CUDA backend directory")?;
+        let api = Arc::new(Api::load(root)?);
+        let (_, uuid) = api.device(index)?;
+        ensure!(
+            dir.ancestors()
+                .nth(2)
+                .and_then(Path::file_name)
+                .and_then(|part| part.to_str())
+                == Some(uuid.as_str()),
+            "TensorRT package belongs to another GPU"
+        );
+        Ok(Self { api, index })
     }
+
     fn graph(&mut self, path: &Path) -> Result<Graph> {
-        let mut child = command(&self.root)
-            .arg(self.index.to_string())
-            .arg(path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .with_context(|| format!("CUDA: {}", path.display()))?;
-        let mut g = Graph {
-            tx: child.stdin.take().context("stdin")?,
-            rx: BufReader::new(child.stdout.take().context("stdout")?),
-            child,
-            inputs: vec![],
-            outputs: vec![],
-            devices: vec![format!("CUDA.{}", self.index)],
-        };
-        g.inputs =
-            read_ports(&mut g.rx).with_context(|| format!("TensorRT: {}", path.display()))?;
-        Ok(g)
+        let result = (|| {
+            let path = CString::new(path.to_str().context("invalid UTF-8 engine path")?)?;
+            let mut handle = ptr::null_mut();
+            let mut counts = [0; 2];
+            // SAFETY: The path is NUL-terminated and the adapter writes a handle and two counts.
+            let status = unsafe {
+                (self.api.open)(self.index, path.as_ptr(), &mut handle, counts.as_mut_ptr())
+            };
+            self.api.check(status)?;
+            ensure!(!handle.is_null(), "missing TensorRT graph handle");
+            let mut graph = Graph {
+                api: self.api.clone(),
+                handle,
+                counts,
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                devices: vec![format!("CUDA.{}", self.index)],
+            };
+            ensure!(
+                counts.into_iter().all(|count| (1..=4096).contains(&count)),
+                "invalid TensorRT port counts"
+            );
+            graph.inputs = (0..counts[0])
+                .map(|index| graph.port(0, index))
+                .collect::<Result<_>>()?;
+            Ok(graph)
+        })();
+        result.with_context(|| format!("TensorRT: {}", path.display()))
     }
 }
+
 pub struct Graph {
-    child: Child,
-    tx: ChildStdin,
-    rx: BufReader<ChildStdout>,
+    api: Arc<Api>,
+    handle: Handle,
+    counts: [i32; 2],
     inputs: Vec<Tensor>,
     outputs: Vec<Tensor>,
     devices: Vec<String>,
 }
+
+impl Graph {
+    fn port(&self, group: i32, index: i32) -> Result<Tensor> {
+        let mut port = PortInfo::default();
+        // SAFETY: The handle is live and port is writable. The group is one of the two graph I/O groups.
+        self.api
+            .check(unsafe { (self.api.port)(self.handle, group, index, &mut port) })?;
+        let dims = port
+            .dims
+            .get(..usize::try_from(port.rank)?)
+            .context("invalid tensor rank")?;
+        let n = dims
+            .iter()
+            .try_fold(1usize, |n, &dim| n.checked_mul(usize::try_from(dim).ok()?))
+            .context("invalid tensor shape")?;
+        ensure!(n <= 134217728, "oversized tensor");
+        let data = match port.kind {
+            0 => Data::F(vec![0.; n]),
+            1 => Data::I(vec![0; n]),
+            _ => anyhow::bail!("unsupported TensorRT data type"),
+        };
+        Ok(Tensor {
+            dims: dims.to_vec(),
+            data,
+        })
+    }
+}
+
 impl Drop for Graph {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        // SAFETY: This graph uniquely owns the handle and keeps its adapter library loaded.
+        unsafe { (self.api.close)(self.handle) };
     }
 }
 #[derive(Clone)]
@@ -132,35 +284,6 @@ impl speech_acoustic::TensorData for Tensor {
         }
     }
 }
-fn line(r: &mut impl BufRead) -> Result<String> {
-    let mut s = String::new();
-    ensure!(r.read_line(&mut s)? > 0, "CUDA worker stopped");
-    ensure!(!s.starts_with("ERROR"), "{}", s.trim());
-    Ok(s)
-}
-fn read_ports(r: &mut impl BufRead) -> Result<Vec<Tensor>> {
-    let count: usize = line(r)?.trim().parse()?;
-    ensure!((1..=4096).contains(&count), "invalid port count");
-    (0..count)
-        .map(|_| {
-            let s = line(r)?;
-            let mut fields = s.split_whitespace();
-            let ty = fields.next().context("missing dtype")?;
-            let dims = fields.map(str::parse).collect::<Result<Vec<i64>, _>>()?;
-            let n = dims
-                .iter()
-                .try_fold(1usize, |n, &d| n.checked_mul(usize::try_from(d).ok()?))
-                .context("dynamic or invalid shape")?;
-            ensure!(n <= 134217728, "oversized tensor");
-            let data = match ty {
-                "f" => Data::F(vec![0.; n]),
-                "i" => Data::I(vec![0; n]),
-                _ => anyhow::bail!("unsupported dtype {ty}"),
-            };
-            Ok(Tensor { dims, data })
-        })
-        .collect()
-}
 impl Graph {
     fn input(&mut self, i: usize) -> Result<&mut Tensor> {
         self.inputs.get_mut(i).context("missing input")
@@ -196,15 +319,32 @@ impl speech_acoustic::Graph for Graph {
         Ok(())
     }
     fn infer(&mut self) -> Result<()> {
-        for t in &mut self.inputs {
-            self.tx.write_all(t.bytes())?;
-        }
-        self.tx.flush()?;
-        let mut outputs = read_ports(&mut self.rx)?;
-        for t in &mut outputs {
-            self.rx.read_exact(t.bytes())?;
-        }
-        self.outputs = outputs;
+        let inputs = self
+            .inputs
+            .iter_mut()
+            .map(|tensor| {
+                let bytes = tensor.bytes();
+                Input {
+                    data: bytes.as_ptr(),
+                    size: bytes.len(),
+                }
+            })
+            .collect::<Vec<_>>();
+        // SAFETY: All input buffers remain borrowed through this synchronous call.
+        let status = unsafe { (self.api.infer)(self.handle, inputs.as_ptr(), inputs.len()) };
+        self.api.check(status)?;
+        self.outputs = (0..self.counts[1])
+            .map(|index| {
+                let mut tensor = self.port(1, index)?;
+                let bytes = tensor.bytes();
+                // SAFETY: The graph is live and bytes is writable for its entire length.
+                let status = unsafe {
+                    (self.api.output)(self.handle, index, bytes.as_mut_ptr(), bytes.len())
+                };
+                self.api.check(status)?;
+                Ok(tensor)
+            })
+            .collect::<Result<_>>()?;
         Ok(())
     }
     fn output(&self, i: usize) -> Result<Tensor> {
@@ -236,21 +376,13 @@ impl speech_acoustic::Graph for Graph {
         Ok(())
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn ports() -> Result<()> {
-        let mut ports = read_ports(&mut &b"2\nf 1 4 768\ni 1\n"[..])?;
-        assert_eq!(ports[0].bytes().len(), 4 * 768 * 4);
-        assert_eq!(ports[1].bytes().len(), 8);
-        for bad in ["1\nf -1\n", "ERROR driver\n", "1\nx 3\n", "1\n"] {
-            assert!(read_ports(&mut bad.as_bytes()).is_err());
-        }
-        Ok(())
-    }
-    #[test]
-    fn absent_worker() {
+    fn absent_adapter() {
         assert!(devices(Path::new("missing-cuda-test")).is_err());
     }
 }

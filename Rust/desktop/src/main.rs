@@ -4,7 +4,6 @@ use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccess
 use slint::{ComponentHandle, ModelRc, SharedString};
 use speech_api::{Backend, Model};
 use speech_desktop::{backend_directory, Job, Source};
-use speech_openvino::OpenVino;
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
@@ -25,27 +24,13 @@ mod model_worker;
 use model_worker::{Command, Selection};
 
 fn backend(name: &str, device: &str) -> Box<dyn Backend> {
-    if name == "CUDA" {
-        Box::new(speech_cuda::Cuda {
-            directory: backend_directory("cuda"),
-            device: device.into(),
-        })
-    } else if name == "ROCm" {
-        Box::new(speech_rocm::Rocm {
-            directory: backend_directory("rocm"),
-            device: device.into(),
-        })
-    } else if name == "Vulkan" {
-        Box::new(speech_vulkan::Vulkan {
-            directory: backend_directory("vulkan"),
-            device: device.into(),
-        })
-    } else {
-        Box::new(OpenVino {
-            directory: backend_directory("openvino"),
-            device: device.into(),
-        })
-    }
+    let name = match name {
+        "CUDA" => "cuda",
+        "ROCm" => "rocm",
+        "Vulkan" => "vulkan",
+        _ => "openvino",
+    };
+    speech_desktop::backend(name, device).expect("desktop backend identifier")
 }
 
 fn label<'a>(ui: &MainWindow, english: &'a str, russian: &'a str) -> &'a str {
@@ -323,9 +308,28 @@ fn update_output_folder(ui: &MainWindow, input: &str) {
     }
 }
 
+#[cfg(windows)]
+fn attach_headless_console() {
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
+        STD_OUTPUT_HANDLE,
+    };
+
+    // SAFETY: These Win32 calls take only predefined constants and do not borrow memory.
+    unsafe {
+        if [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+            .into_iter()
+            .all(|kind| GetStdHandle(kind).is_null())
+        {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new(speech_vulkan::PROBE_ARG)) {
+    let first = args.next();
+    if first.as_deref() == Some(std::ffi::OsStr::new(speech_vulkan::PROBE_ARG)) {
         let root = args.next();
         let index = args.next().and_then(|arg| arg.to_str()?.parse().ok());
         let (Some(root), Some(index)) = (root, index) else {
@@ -339,6 +343,16 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     #[cfg(windows)]
     add_workspace_runtime();
+    if let Some(first) = first {
+        #[cfg(windows)]
+        attach_headless_console();
+        let args: Vec<_> = std::iter::once(first).chain(args).collect();
+        if let Err(error) = speech_desktop::run_cli(&args) {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let ui = MainWindow::new()?;
     ui.set_russian(
         setting_path("language")
