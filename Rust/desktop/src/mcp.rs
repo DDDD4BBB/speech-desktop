@@ -2,7 +2,11 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
+#[cfg(feature = "gui")]
+pub(super) mod http;
+
 const VERSION: &str = "2025-11-25";
+const HTTP_VERSIONS: &[&str] = &[VERSION, "2025-06-18", "2025-03-26"];
 
 pub(super) fn serve(
     input: impl BufRead,
@@ -45,9 +49,10 @@ fn respond(
             let Some(requested) = params["protocolVersion"].as_str() else {
                 return Some(error(id, -32602, "Expected protocolVersion"));
             };
-            let version = match requested {
-                VERSION | "2025-06-18" | "2025-03-26" | "2024-11-05" => requested,
-                _ => VERSION,
+            let version = if HTTP_VERSIONS.contains(&requested) || requested == "2024-11-05" {
+                requested
+            } else {
+                VERSION
             };
             *initialized = true;
             json!({

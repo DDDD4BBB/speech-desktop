@@ -20,6 +20,7 @@ slint::include_modules!();
 mod error_text;
 #[cfg(windows)]
 mod file_picker;
+mod mcp_settings;
 mod model_worker;
 use model_worker::{Command, Selection};
 
@@ -881,6 +882,8 @@ fn main() -> Result<(), slint::PlatformError> {
             streaming,
         })
     });
+    let mcp_selection = Rc::clone(&selection);
+    let mcp_timer = mcp_settings::connect(&ui, move |ui| mcp_selection(ui));
     let selected = selection.clone();
     let commands = sender.clone();
     let weak = ui.as_weak();
@@ -977,6 +980,8 @@ fn main() -> Result<(), slint::PlatformError> {
         send_model_command(&ui, &commands, Command::Run(selection, job));
     });
     let result = ui.run();
+    drop(ui);
+    drop(mcp_timer);
     stop.store(true, Ordering::Relaxed);
     let _ = sender.send(Command::Quit);
     let _ = worker.join();

@@ -6,7 +6,7 @@ default-run = "speech-desktop"
 
 [features]
 default = ["gui"]
-gui = ["dep:dirs", "dep:slint", "dep:slint-build", "dep:windows-sys", "dep:winresource"]
+gui = ["dep:dirs", "dep:httparse", "dep:slint", "dep:slint-build", "dep:windows-sys", "dep:winresource"]
 
 [[bin]]
 name = "speech-desktop"
@@ -20,6 +20,7 @@ required-features = ["gui"]
 [dependencies]
 anyhow.workspace = true
 dirs = { version = "7", optional = true }
+httparse = { version = "1", optional = true }
 serde_json.workspace = true
 tempfile = "3"
 speech-cuda = { path = "../backends/cuda" }

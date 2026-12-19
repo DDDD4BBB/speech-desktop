@@ -4,6 +4,8 @@ mod cli;
 mod mcp;
 
 pub use cli::run_cli;
+#[cfg(feature = "gui")]
+pub use mcp::http::McpServer;
 
 use speech_api::Backend;
 pub use speech_workflow::{run, run_with_progress, Job, Source};

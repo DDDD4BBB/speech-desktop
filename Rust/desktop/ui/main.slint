@@ -144,6 +144,14 @@ export component MainWindow inherits Window {
     in property <string> cookie-status;
     callback apply-cookies(string);
     callback clear-cookies();
+    in-out property <bool> mcp-enabled;
+    in-out property <string> mcp-port: "8765";
+    in property <bool> mcp-running;
+    in property <bool> mcp-stopping;
+    in property <string> mcp-endpoint;
+    in property <LocalizedMessage> mcp-message;
+    callback mcp-enabled-changed();
+    callback toggle-mcp();
 
     HorizontalLayout {
         x: 22px;
@@ -270,6 +278,36 @@ export component MainWindow inherits Window {
                 }
             }
             if !root.cookie-status.is-empty: Text { text: root.cookie-status; wrap: word-wrap; }
+            CheckBox {
+                text: root.label("Enable MCP server", "Включить MCP-сервер");
+                checked <=> root.mcp-enabled;
+                toggled => { root.mcp-enabled-changed(); }
+            }
+            if root.mcp-enabled: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.label("Port", "Порт");
+                    vertical-alignment: center;
+                }
+                LineEdit {
+                    text <=> root.mcp-port;
+                    enabled: !root.mcp-running;
+                }
+                Button {
+                    text: root.mcp-stopping ? root.label("Stopping…", "Остановка…") :
+                        root.mcp-running ? root.label("Stop", "Остановить") : root.label("Start", "Запустить");
+                    enabled: !root.mcp-stopping;
+                    clicked => { root.toggle-mcp(); }
+                }
+            }
+            if root.mcp-enabled && !root.mcp-endpoint.is-empty: LineEdit {
+                text: root.mcp-endpoint;
+                read-only: true;
+            }
+            if !root.mcp-message.english.is-empty: Text {
+                text: root.label(root.mcp-message.english, root.mcp-message.russian);
+                wrap: word-wrap;
+            }
             if !root.status.is-empty: Text { text: root.status; wrap: word-wrap; }
         }
     }
